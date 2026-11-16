@@ -11,6 +11,8 @@ scripts/
 ├── pre_process/       cdo stages, submitted with sbatch; raw model/obs data -> data/sst_anomaly/
 ├── sst_pattern_correlation/  pattern correlation and region means -> data/sst_pattern_corr/
 ├── circulation/   summer NAO / EA from EOFs of JJA SLP -> data/circulation/
+├── EKE/           2-10 day eddy kinetic energy at 500 hPa (ERA5) -> data/circulation/
+├── baroclinicity/ Eady growth rate at 850 hPa (ERA5) -> data/circulation/
 └── plotting/          one script per figure -> figures/pattern_2026/
 ```
 
@@ -31,6 +33,7 @@ in `data/sst_anomaly/`. Stages 01–05 are independent and idempotent.
 | `10_model_zg.sh` | JJA Z300 anomalies of MPI-GE, ICON-EPOC, EERIE r1 and MPI-ER r2, 1991–2030, on the ERA5 Z300 1° grid (needs `ZLEVEL=300 09_era5_zg.sh`; `stack_zg.py`), for fig 25 |
 | `12_epoc_ctrl_circ.sh` | JJA Z300 (from model levels, `zg_ml2pl.py`, checked against the transient's pressure-level output) and SLP of the EPOC control, 1990–2024, for fig 28 (needs `10`, `11`) |
 | `11_slp.sh` | JJA mean SLP of ERA5 (1940–2026) and the 50 MPI-GE members (1935–2030), 2.5°, 20–80°N 90°W–40°E → `data/circulation/` (`stack_slp.py`), for `circulation/` |
+| `13_era5_daily_pl.sh` | ERA5 daily-mean u (500/700/850/925 hPa, May–Sep), v (500 hPa, May–Sep), t and z (700/850/925 hPa, JJA), 1940–2026, 1°, 100°W–60°E 10–80°N, on scratch (`era5_daily_pl/`); Sep 2026 from ERA5T; and the 1991–2020 JJA surface pressure (`data/circulation/era5_jja_sp_clim_1deg.nc`), for `EKE/` and `baroclinicity/` |
 
 ## sst_pattern_correlation/
 
@@ -47,6 +50,17 @@ in `data/sst_anomaly/`. Stages 01–05 are independent and idempotent.
 | `01_nao_ea_eof.py` | EOFs of JJA SLP (ERA5 linearly detrended; MPI-GE ensemble mean removed, members pooled), 1940–2026: NAO = EOF1, EA = EOF2, standardised PCs, regression patterns, sign fixed by a box per mode → `data/circulation/nao_ea.nc` |
 | `fig26_nao_ea_patterns.py` | NAO and EA patterns of ERA5 and MPI-GE, with the method box |
 | `fig27_nao_ea_index_mpige.py` | as fig 22: ERA5 NAO and EA indices on the 1st–99th percentiles of the MPI-GE window, with the method box |
+
+## EKE/ and baroclinicity/
+
+Need `pre_process/13_era5_daily_pl.sh`. Physics in `src/eddy.py` (tests `test/test_eddy.py`).
+
+| script | output |
+|---|---|
+| `EKE/01_era5_eke500.py` | JJA mean ½(u′² + v′²) at 500 hPa, u′ v′ band-passed 2–10 days (61-weight Lanczos over May–Sep) → `data/circulation/era5_jja_eke500_1deg.nc` |
+| `baroclinicity/01_era5_egr850.py` | JJA mean of the daily maximum Eady growth rate 0.3098 \|f\| \|∂U/∂z\| / N at 850 hPa over the 925–700 hPa layer (as easyclimate `calc_eady_growth_rate`, used in liuquan18/NAO_eddy_mean_flow_feedback), with \|∂U/∂z\|, N and the share of days with N² ≤ 0; masked where 925 hPa is below ground → `data/circulation/era5_jja_egr850_1deg.nc` |
+
+The figure is `heatwave_stat_ploting/fig29_era5_egr_eke_composite.py`. `EKE/run_eke_egr.sh` runs both scripts and the figure on a compute node: `jid=$(sbatch --parsable pre_process/13_era5_daily_pl.sh); sbatch --dependency=afterok:$jid EKE/run_eke_egr.sh`.
 
 ## plotting/
 
