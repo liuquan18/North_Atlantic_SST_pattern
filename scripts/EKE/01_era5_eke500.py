@@ -30,11 +30,11 @@ LEVEL = 50000.0
 MONTHS = (5, 6, 7, 8, 9)
 
 
-def read_daily(var, year, months, levels):
+def read_daily(var, year, months, levels, src=SRC):
     """Daily field of `var` at `levels` (Pa) over `months` of `year`, time on the date."""
     parts = []
     for m in months:
-        with xr.open_dataset(SRC / var / f"{var}_{year}-{m:02d}.nc") as ds:
+        with xr.open_dataset(src / var / f"{var}_{year}-{m:02d}.nc") as ds:
             parts.append(ds[var].sel(plev=levels).load())
     da = xr.concat(parts, "time")
     da["time"] = da.time.dt.floor("D")

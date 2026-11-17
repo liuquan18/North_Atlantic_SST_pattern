@@ -13,6 +13,8 @@ scripts/
 ├── circulation/   summer NAO / EA from EOFs of JJA SLP -> data/circulation/
 ├── EKE/           2-10 day eddy kinetic energy at 500 hPa (ERA5) -> data/circulation/
 ├── baroclinicity/ Eady growth rate at 850 hPa (ERA5) -> data/circulation/
+├── EP_flux/       EP flux divergence of the 2-10 day eddies at 300 hPa (ERA5) -> data/circulation/
+├── heat_flux/     transient and stationary eddy heat flux at 850 hPa and d2/dy2 (ERA5) -> data/circulation/
 └── plotting/          one script per figure -> figures/pattern_2026/
 ```
 
@@ -33,7 +35,7 @@ in `data/sst_anomaly/`. Stages 01–05 are independent and idempotent.
 | `10_model_zg.sh` | JJA Z300 anomalies of MPI-GE, ICON-EPOC, EERIE r1 and MPI-ER r2, 1991–2030, on the ERA5 Z300 1° grid (needs `ZLEVEL=300 09_era5_zg.sh`; `stack_zg.py`), for fig 25 |
 | `12_epoc_ctrl_circ.sh` | JJA Z300 (from model levels, `zg_ml2pl.py`, checked against the transient's pressure-level output) and SLP of the EPOC control, 1990–2024, for fig 28 (needs `10`, `11`) |
 | `11_slp.sh` | JJA mean SLP of ERA5 (1940–2026) and the 50 MPI-GE members (1935–2030), 2.5°, 20–80°N 90°W–40°E → `data/circulation/` (`stack_slp.py`), for `circulation/` |
-| `13_era5_daily_pl.sh` | ERA5 daily-mean u (500/700/850/925 hPa, May–Sep), v (500 hPa, May–Sep), t and z (700/850/925 hPa, JJA), 1940–2026, 1°, 100°W–60°E 10–80°N, on scratch (`era5_daily_pl/`); Sep 2026 from ERA5T; and the 1991–2020 JJA surface pressure (`data/circulation/era5_jja_sp_clim_1deg.nc`), for `EKE/` and `baroclinicity/` |
+| `13_era5_daily_pl.sh [eddy\|ep\|heat]` | `heat`: v, t and q at 850 hPa, May–Sep, 0–90°N on all longitudes (lon −180…179), to `era5_daily_pl_heat/`, and the 1991–2020 JJA surface pressure on that grid (`data/circulation/era5_jja_sp_clim_1deg_nh.nc`), for `heat_flux/`. `ep`: u 300, v 250/300/400 and t 200–500 hPa, May–Sep, to `era5_daily_pl_ep/`, for `EP_flux/`. Default `eddy`: ERA5 daily-mean u (500/700/850/925 hPa, May–Sep), v (500 hPa, May–Sep), t and z (700/850/925 hPa, JJA), 1940–2026, 1°, 100°W–60°E 10–80°N, on scratch (`era5_daily_pl/`); Sep 2026 from ERA5T; and the 1991–2020 JJA surface pressure (`data/circulation/era5_jja_sp_clim_1deg.nc`), for `EKE/` and `baroclinicity/` |
 
 ## sst_pattern_correlation/
 
@@ -61,6 +63,28 @@ Need `pre_process/13_era5_daily_pl.sh`. Physics in `src/eddy.py` (tests `test/te
 | `baroclinicity/01_era5_egr850.py` | JJA mean of the daily maximum Eady growth rate 0.3098 \|f\| \|∂U/∂z\| / N at 850 hPa over the 925–700 hPa layer (as easyclimate `calc_eady_growth_rate`, used in liuquan18/NAO_eddy_mean_flow_feedback), with \|∂U/∂z\|, N and the share of days with N² ≤ 0; masked where 925 hPa is below ground → `data/circulation/era5_jja_egr850_1deg.nc` |
 
 The figure is `heatwave_stat_ploting/fig29_era5_egr_eke_composite.py`. `EKE/run_eke_egr.sh` runs both scripts and the figure on a compute node: `jid=$(sbatch --parsable pre_process/13_era5_daily_pl.sh); sbatch --dependency=afterok:$jid EKE/run_eke_egr.sh`.
+
+## EP_flux/
+
+Needs `pre_process/13_era5_daily_pl.sh ep`. `run_epflux.sh` runs both steps on a compute node:
+`jid=$(sbatch --parsable pre_process/13_era5_daily_pl.sh ep); sbatch --dependency=afterok:$jid EP_flux/run_epflux.sh`.
+
+| script | output |
+|---|---|
+| `01_era5_epflux300.py` | JJA 3-D localized EP flux of the 2–10-day eddies at 300 hPa (Trenberth 1986), E = (½(v′² − u′²), −u′v′, f v′θ′/∂θ̄/∂p), and its divergence (m s⁻¹ day⁻¹) with the zonal, meridional and vertical terms kept apart (`div_x`, `div_y`, `div_p`; the last two are the `EP_flux()` of liuquan18/NAO_eddy_mean_flow_feedback) → `data/circulation/era5_jja_epflux300_1deg.nc` |
+
+The figure is `heatwave_stat_ploting/fig30_era5_epflux_composite.py`.
+
+## heat_flux/
+
+Needs `pre_process/13_era5_daily_pl.sh heat`. As `script/1large_scale_flow/7second_derivative_heat.py` of liuquan18/NAO_eddy_mean_flow_feedback, for ERA5 summers. Physics in `src/eddy.py` (`running_mean`, `zonal_anomaly`, `d2dy2`, `equivalent_potential_temperature`). `run_heat_flux.sh` runs the calculation and both versions of the figure on a compute node:
+`jid=$(sbatch --parsable pre_process/13_era5_daily_pl.sh heat); sbatch --dependency=afterok:$jid heat_flux/run_heat_flux.sh`.
+
+| script | output |
+|---|---|
+| `01_era5_vth850.py` | JJA mean eddy heat flux at 850 hPa with θ and with θₑ = θ exp(L r / c_p T) (`vth850_*`, `vthe850_*`, K m s⁻¹) and its second meridional derivative ∂²/∂y², y = aφ (`d2y2_*`, K m⁻¹ s⁻¹), for transient eddies (`*_tr`: 2–10-day Lanczos band-pass over May–Sep) and stationary eddies (`*_st`: departure of the 30-day centred running mean from its zonal mean around the whole latitude circle). ∂²/∂y² is taken of the JJA-mean flux (linear, so equal to the reference's daily order; checked in the log). Masked, and left out of the zonal mean, where the 1991–2020 JJA surface pressure is under 850 hPa → `data/circulation/era5_jja_vth850_1deg.nc` |
+
+The figure is `heatwave_stat_ploting/fig31_era5_vth850_d2y2_composite.py [theta|etheta]`.
 
 ## plotting/
 

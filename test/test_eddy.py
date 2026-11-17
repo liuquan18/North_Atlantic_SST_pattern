@@ -98,3 +98,147 @@ def test_eady_unstable_is_nan():
     out = ed.eady_growth_rate(u, z, t).sel(plev=85000.0).squeeze()
     assert bool(out.eady_growth_rate.isnull().all())
     assert float(out.n2) < 0
+
+
+def _grid(field):
+    lat = np.arange(10.5, 80, 1.0)
+    lon = np.arange(-100.0, 61.0, 1.0)
+    lat2, lon2 = np.meshgrid(np.deg2rad(lat), np.deg2rad(lon), indexing="ij")
+    return xr.DataArray(field(lat2, lon2), dims=("lat", "lon"), coords=dict(lat=lat, lon=lon))
+
+
+def _ep(uu=None, vv=None, uv=None, vth=None, theta_p=None):
+    zero = _grid(lambda p, l: 0 * p)
+    plev = xr.DataArray([25000.0, 30000.0, 40000.0], dims="plev", coords=dict(plev=[25000.0, 30000.0, 40000.0]))
+    vth = (0 * plev + zero) if vth is None else vth
+    theta_p = (0 * plev + zero - 1e-3) if theta_p is None else theta_p
+    return ed.ep_flux_divergence(zero if uu is None else uu, zero if vv is None else vv,
+                                 zero if uv is None else uv, vth, theta_p, level=30000.0)
+
+
+def test_ep_divergence_meridional():
+    """E_y = c: div_y = (1 / (a cos^2)) d(c cos^2)/dphi = -2 c tan(phi) / a."""
+    c = 20.0
+    out = _ep(uv=_grid(lambda p, l: -c + 0 * p))
+    want = _grid(lambda p, l: -2 * c * np.tan(p) / ed.A_EARTH * 86400)
+    inner = dict(lat=slice(12, 78))
+    np.testing.assert_allclose(out.div_y.sel(inner), want.sel(inner), rtol=1e-3)
+    # cos^-2 profile carries no divergence
+    out = _ep(uv=_grid(lambda p, l: -c / np.cos(p) ** 2))
+    assert float(np.abs(out.div_y.sel(inner)).max()) < 1e-3 * c / ed.A_EARTH * 86400 * 10
+
+
+def test_ep_divergence_zonal():
+    """E_x = sin(lambda): div_x = cos(lambda) / (a cos phi)."""
+    out = _ep(vv=_grid(lambda p, l: 2 * np.sin(l)))
+    want = _grid(lambda p, l: np.cos(l) / (ed.A_EARTH * np.cos(p)) * 86400)
+    inner = dict(lon=slice(-98, 58))
+    np.testing.assert_allclose(out.div_x.sel(inner), want.sel(inner), rtol=1e-3, atol=1e-8)
+    np.testing.assert_allclose(out.ex, 0.5 * 2 * np.sin(np.deg2rad(out.lon)).broadcast_like(out.ex))
+
+
+def test_ep_divergence_vertical():
+    """v'theta' = alpha p, constant dtheta/dp: E_p = f alpha p / theta_p, div_p = f alpha / theta_p."""
+    alpha, thp = 2e-5, -5e-4
+    plev = xr.DataArray([25000.0, 30000.0, 40000.0], dims="plev", coords=dict(plev=[25000.0, 30000.0, 40000.0]))
+    zero = _grid(lambda p, l: 0 * p)
+    out = _ep(vth=alpha * plev + zero, theta_p=thp + 0 * plev + zero)
+    f = 2 * ed.OMEGA * np.sin(np.deg2rad(out.lat))
+    np.testing.assert_allclose(out.div_p, (f * alpha / thp * 86400).broadcast_like(out.div_p), rtol=1e-10)
+    np.testing.assert_allclose(out.div, out.div_p)
+    np.testing.assert_allclose(out.ep, (f * alpha * 30000.0 / thp).broadcast_like(out.ep), rtol=1e-10)
+
+
+# --- eddy heat flux: d2/dy2, running mean, zonal anomaly, theta_e ---
+
+def _lat_field(lat, f):
+    """f(y) on `lat` (deg), y = a phi, with a dummy lon axis: (lat, lon)."""
+    y = ed.A_EARTH * np.deg2rad(np.asarray(lat, float))
+    return xr.DataArray(np.repeat(f(y)[:, None], 3, axis=1), dims=("lat", "lon"),
+                        coords=dict(lat=lat, lon=[0.0, 1.0, 2.0]))
+
+
+@pytest.mark.parametrize("lat", [np.arange(0.5, 90, 1.0), np.array([10.0, 11.0, 13.0, 16.5, 20.0, 21.0]),
+                                 np.arange(89.5, 0, -1.0)])
+def test_d2dy2_quadratic_exact(lat):
+    """f = c y^2 has d2f/dy2 = 2c exactly, also on uneven and descending latitudes."""
+    c = 3e-12
+    out = ed.d2dy2(_lat_field(lat, lambda y: c * y ** 2))
+    assert out.dims == ("lat", "lon")
+    assert out.isel(lat=[0, -1]).isnull().all()
+    np.testing.assert_allclose(out.isel(lat=slice(1, -1)), 2 * c, rtol=1e-9)
+
+
+def test_d2dy2_sine():
+    """f = sin(phi) = sin(y / a): d2f/dy2 = -sin(phi) / a^2."""
+    lat = np.arange(0.5, 90, 1.0)
+    out = ed.d2dy2(_lat_field(lat, lambda y: np.sin(y / ed.A_EARTH)))
+    want = -np.sin(np.deg2rad(lat))[:, None] / ed.A_EARTH ** 2
+    np.testing.assert_allclose(out.isel(lat=slice(1, -1)), np.broadcast_to(want, out.shape)[1:-1],
+                               rtol=1e-3)
+
+
+def test_d2dy2_linear_in_time():
+    """d2/dy2 of the time mean = time mean of d2/dy2 (the shortcut taken for JJA means)."""
+    rng = np.random.default_rng(1)
+    da = xr.DataArray(rng.normal(size=(10, 20, 4)), dims=("time", "lat", "lon"),
+                      coords=dict(lat=np.arange(30.5, 50, 1.0)))
+    np.testing.assert_allclose(ed.d2dy2(da.mean("time")), ed.d2dy2(da).mean("time"), rtol=1e-10)
+
+
+def test_running_mean():
+    n = 153
+    t = pd.date_range("2003-05-01", periods=n, freq="D")
+    const = xr.DataArray(np.full(n, 4.0), dims="time", coords=dict(time=t))
+    rm = ed.running_mean(const)
+    assert rm.isel(time=slice(0, 15)).isnull().all() and rm.isel(time=slice(-14, None)).isnull().all()
+    assert rm.isel(time=slice(15, -14)).notnull().all()
+    np.testing.assert_allclose(rm.isel(time=slice(15, -14)), 4.0)
+    # a 30-day wave averages out over exactly one period; June-August is whole
+    wave = const.copy(data=np.sin(2 * np.pi * np.arange(n) / 30.0))
+    rw = ed.running_mean(wave)
+    jja = rw.sel(time=rw.time.dt.month.isin([6, 7, 8]))
+    assert jja.notnull().all()
+    assert float(np.abs(jja).max()) < 1e-10
+
+
+def _zonal(field, lat=(40.5, 50.5)):
+    lon = np.arange(-179.5, 180, 1.0)
+    lam = np.deg2rad(lon)
+    return xr.DataArray(np.stack([field(lam)] * len(lat)), dims=("lat", "lon"),
+                        coords=dict(lat=list(lat), lon=lon))
+
+
+def test_zonal_anomaly_and_stationary_flux():
+    """v = A cos(k lambda) + c, theta = B cos(k lambda) + d: [v* theta*] = A B / 2."""
+    A, B, k = 3.0, 2.0, 4
+    v = _zonal(lambda l: A * np.cos(k * l) + 1.5)
+    th = _zonal(lambda l: B * np.cos(k * l) + 300.0)
+    vs, ths = ed.zonal_anomaly(v), ed.zonal_anomaly(th)
+    np.testing.assert_allclose(vs.mean("lon"), 0, atol=1e-12)
+    np.testing.assert_allclose(ths.mean("lon"), 0, atol=1e-10)
+    np.testing.assert_allclose((vs * ths).mean("lon"), A * B / 2, rtol=1e-10)
+
+
+def test_zonal_anomaly_mask():
+    """Masked cells are NaN and do not enter the zonal mean."""
+    x = _zonal(lambda l: 1.0 + 0 * l)
+    x[0, 10] = 1e6  # below ground, e.g. an extrapolated value
+    mask = xr.zeros_like(x, dtype=bool)
+    mask[0, 10] = True
+    out = ed.zonal_anomaly(x, mask=mask)
+    assert np.isnan(out[0, 10])
+    assert int(out.isnull().sum()) == 1
+    np.testing.assert_allclose(out.fillna(0), 0, atol=1e-12)
+
+
+def test_equivalent_potential_temperature():
+    plev = [85000.0]
+    da = lambda x: xr.DataArray([x], dims="plev", coords=dict(plev=plev))
+    t = da(290.0)
+    theta = ed.potential_temperature(t)
+    np.testing.assert_allclose(ed.equivalent_potential_temperature(t, da(0.0)), theta, rtol=1e-12)
+    want = 290.0 * (1e5 / 85000.0) ** (287.0 / 1005.7) * np.exp(2.5e6 * (0.01 / 0.99) / (1004.67 * 290.0))
+    got = float(ed.equivalent_potential_temperature(t, da(0.01))[0])
+    np.testing.assert_allclose(got, want, rtol=1e-12)
+    assert 330 < got < 340  # ~ theta + L r / cp ~ 303.6 + 25 K
