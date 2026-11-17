@@ -24,6 +24,7 @@ import cartopy.crs as ccrs
 import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
+from scipy.ndimage import gaussian_filter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plotting"))
@@ -38,11 +39,14 @@ import src.viz2026 as vz
 YEARS = fig29.YEARS
 OUT = p2.FIG_DIR / "fig30_era5_epflux300_composite_hwd.png"
 NCOL = 2
-VMAX_STEPS = [0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10]
+VMAX_STEPS = [0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30]
 Z_STEPS = [10, 20, 30, 40, 50]
 #: an arrow every ARROW-th grid point (1 deg grid)
 ARROW = 5
 STIPPLE = 2
+#: Gaussian smoothing of the plotted divergence and arrows, standard deviation in
+#: grid points (1 deg): single-summer covariance derivatives are noisy at 1 deg
+SMOOTH = 2
 TERMS = ("div", "div_x", "div_y", "div_p")
 
 
@@ -53,8 +57,15 @@ def anomalies():
     return (ds - ds.sel(year=slice(*p2.CLIM_PERIOD)).mean("year")).sel(year=YEARS)
 
 
+def smooth(da):
+    """Gaussian smoothing over lat/lon (SMOOTH grid points), for display only."""
+    return xr.apply_ufunc(lambda x: gaussian_filter(x, SMOOTH, mode="nearest", axes=(-2, -1)),
+                          da, input_core_dims=[["lat", "lon"]], output_core_dims=[["lat", "lon"]])
+
+
 def figure(ep, z):
     vz.use_style()
+    ep = ep.map(smooth)
     panels = [("composite", ep.mean("year"), z.mean("year"))]
     panels += [(y, ep.sel(year=y), z.sel(year=y)) for y in YEARS]
 
@@ -76,7 +87,8 @@ def figure(ep, z):
         "∇·E = (a cos φ)⁻¹ ∂Eₓ/∂λ + (a cos²φ)⁻¹ ∂(cos²φ E_y)/∂φ + ∂E_p/∂p, an acceleration of the "
         "westerlies by the eddies where positive; JJA mean, anomaly against 1991–2020. Eddies: daily "
         "means band-passed by a 61-weight Lanczos filter over May–September; ∂θ̄/∂p of the summer "
-        "mean, ∂E_p/∂p from 250, 300 and 400 hPa. Arrows: the horizontal flux (Eₓ, E_y), anomaly, "
+        "mean, ∂E_p/∂p from 250, 300 and 400 hPa. Divergence and arrows smoothed for display by a "
+        f"Gaussian filter of {SMOOTH}° standard deviation. Arrows: the horizontal flux (Eₓ, E_y), anomaly, "
         f"every {ARROW}°. Contours: JJA 300 hPa geopotential height anomaly, box mean removed (as "
         f"Fig. 25 a), every {step} gpm, negative dashed, zero omitted. (a) Composite of JJA {events}, "
         "the observed summers at or above 90% of the MPI-GE summers of their 10-year window in "
@@ -115,8 +127,8 @@ def figure(ep, z):
                       color="#3d3d3a", scale=akey * 22, width=0.0035, headwidth=3.5,
                       headlength=4, zorder=4.8)
         if i == 0:
-            ax.quiverkey(q, 0.86, 1.06, akey, f"{akey} m² s⁻²", labelpos="E",
-                         fontproperties=dict(size=fig18.FS - 1))
+            ax.quiverkey(q, 0.76, (caption_in + 0.47) / height, akey, f"arrows: {akey} m² s⁻²",
+                          labelpos="E", coordinates="figure", fontproperties=dict(size=fig18.FS))
         if label == "composite":
             s = agree.isel(lat=slice(None, None, STIPPLE), lon=slice(None, None, STIPPLE))
             lon2, lat2 = np.meshgrid(s.lon, s.lat)
@@ -129,15 +141,14 @@ def figure(ep, z):
         vz.draw_box(ax, hw.MEAN_BOX, lw=0.9, color=vz.INK_SOFT)
         ax.set_title(f"({letter}) {title}", loc="left", fontsize=fig18.FS + 0.5, color=vz.INK, pad=3)
 
-    cax = fig.add_axes([0.3, (caption_in + 0.42) / height, 0.4, 0.1 / height])
+    cax = fig.add_axes([0.25, (caption_in + 0.42) / height, 0.4, 0.1 / height])
     cb = fig.colorbar(im, cax=cax, orientation="horizontal", extend="both",
                       ticks=np.linspace(-vmax, vmax, 5))
     cb.set_label("EP flux divergence anomaly at 300 hPa (m s⁻¹ day⁻¹)", fontsize=fig18.FS,
                  color=vz.INK_SOFT)
     cb.ax.tick_params(labelsize=fig18.FS - 0.5)
 
-    head = ("Synoptic-eddy EP flux (shading: divergence, arrows: horizontal flux) and Z300 "
-            "(contours) at 300 hPa in the observed heatwave summers")
+    head = "Synoptic-eddy EP flux at 300 hPa in the observed heatwave summers"
     fig.text(0.012, (caption_in - 0.04) / height, head, ha="left", va="top",
              fontsize=fig18.FS, fontweight="bold", color=vz.INK)
     fig.text(0.012, (caption_in - fig22.CAPTION_HEAD_IN) / height, text, ha="left",

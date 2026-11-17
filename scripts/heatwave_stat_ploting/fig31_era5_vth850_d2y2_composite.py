@@ -8,9 +8,9 @@ transient (2-10 day) and stationary (zonal anomaly of the 30-day running
 mean) eddies. All anomalies against 1991-2020.
 
   Shading   d2(v theta)/dy2 of the JJA mean flux (scripts/heat_flux/
-            01_era5_vth850.py), smoothed 5 x 5 deg for display only
+            01_era5_vth850.py), 1-4-6-4-1 filtered in lat and lon for display
   Contours  the flux anomaly itself
-  Grey      850 hPa below ground (1991-2020 JJA surface pressure)
+  Grey      850 hPa below ground (1991-2020 JJA surface pressure) or next to it
   Dots      (composite) all three summers have a d2/dy2 anomaly of one sign
 
     python fig31_era5_vth850_d2y2_composite.py [theta|etheta]
@@ -42,14 +42,16 @@ import src.viz2026 as vz
 
 YEARS = fig29.YEARS
 FILE = fig29.DIR / "era5_jja_vth850_1deg.nc"
-TEMPS = {"theta": ("vth850", "θ", "potential temperature θ", ""),
-         "etheta": ("vthe850", "θₑ", "equivalent potential temperature θₑ = θ exp(L r / c_p T)",
-                    "_etheta")}
+TEMPS = {"theta": ("vth850", "θ", "potential temperature", ""),
+         "etheta": ("vthe850", "θₑ", "equivalent potential temperature θ exp(L r / c_p T) "
+                    "(r the mixing ratio)", "_etheta")}
 KINDS = {"tr": "Transient eddies, 2–10 days", "st": f"Stationary eddies, {ed.RUN_WINDOW}-day zonal anomaly"}
 #: d2/dy2 is shown in K m s-1 per (1000 km)^2
 D2_SCALE = 1e12
-#: display smoothing of d2/dy2 (grid points of 1 deg), as the reference's postprocess(smooth_value=5)
-SMOOTH = 5
+#: display smoothing of d2/dy2: a 5-point binomial filter in lat and in lon (1 deg grid). Unlike a
+#: 5-point running mean (the reference's postprocess, smooth_value=5) it removes the 2-grid-length
+#: wave, which the three-point d2/dy2 amplifies most, and has no sign-reversing side lobe.
+BINOMIAL = xr.DataArray([1.0, 4.0, 6.0, 4.0, 1.0], dims="w") / 16
 FLUX_STEPS = [0.25, 0.5, 1, 2, 2.5, 4, 5, 10, 20]
 STIPPLE = 2
 
@@ -60,10 +62,16 @@ def nice(x):
     return next(m * 10 ** k for m in (1, 1.5, 2, 3, 4, 5, 6, 8, 10) if m * 10 ** k >= x * (1 - 1e-9))
 
 
+def _binomial(x, dim):
+    """1-4-6-4-1 filter along `dim`, renormalised over missing cells (at least half the weight)."""
+    win = x.rolling({dim: len(BINOMIAL)}, center=True).construct("w")
+    wsum = (win.notnull() * BINOMIAL).sum("w")
+    return (win.fillna(0) * BINOMIAL).sum("w") / wsum.where(wsum >= 0.5)
+
+
 def smooth(x):
-    """SMOOTH x SMOOTH running mean, cells missing before stay missing."""
-    s = x.rolling(lat=SMOOTH, lon=SMOOTH, center=True, min_periods=SMOOTH ** 2 // 2 + 1).mean()
-    return s.where(x.notnull())
+    """Binomial filter in lat, then lon; cells missing before stay missing."""
+    return _binomial(_binomial(x, "lat"), "lon").where(x.notnull())
 
 
 def anomalies(key):
@@ -77,7 +85,9 @@ def anomalies(key):
         flux = (ds[v] - clim[v]).sel(year=YEARS)
         d2 = (ds[f"d2y2_{v}"] - clim[f"d2y2_{v}"]).sel(year=YEARS) * D2_SCALE
         out[kind] = (flux, d2)
-    return out, ds.below_ground_850
+    # not computed: below ground, and the latitude rows next to it (no centred difference there)
+    missing = out["tr"][1].isnull().all("year") | out["st"][1].isnull().all("year")
+    return out, missing
 
 
 def figure(an, mask, temp):
@@ -101,10 +111,18 @@ def figure(an, mask, temp):
 
     events = ", ".join(map(str, YEARS[:-1])) + f" and {YEARS[-1]}"
     st, tr = scale["st"], scale["tr"]
+    if temp == "theta":
+        reading = ("so by thermal wind red marks where the eddies sharpen the westerly shear, blue "
+                   "where they relax it")
+    else:
+        reading = ("so red marks where the eddies sharpen the meridional θₑ (moist static energy) "
+                   "gradient, blue where they relax it; only its dry part, θ, sets the westerly shear "
+                   "by thermal wind")
     caption = (
         f"Shading: second meridional derivative ∂²(v{sym})/∂y² (y = aφ) of the JJA mean eddy heat "
         f"flux at 850 hPa, with {sym} the {temp_long}; anomaly against 1991–2020, in K m s⁻¹ per "
-        f"(1000 km)², smoothed over {SMOOTH}° × {SMOOTH}° for display. Contours: the flux anomaly "
+        "(1000 km)², smoothed for display by a 1-4-6-4-1 filter in latitude and longitude. "
+        "Contours: the flux anomaly "
         f"itself, every {tr['step']:g} (transient) and {st['step']:g} K m s⁻¹ (stationary), negative "
         "dashed, zero omitted. Left: transient eddies, v′ and "
         f"{sym}′ the daily means band-passed to 2–10 days by a 61-weight Lanczos filter over "
@@ -112,10 +130,10 @@ def figure(an, mask, temp):
         f"{ed.RUN_WINDOW}-day centred running mean from its zonal mean around the whole latitude "
         "circle; this includes zonally asymmetric flow that varies slower than a month within the "
         "summer. The flux convergence alone changes the meridional gradient by "
-        f"∂/∂t (∂{sym}/∂y) = −∂²(v{sym})/∂y², so by thermal wind red marks where the eddies "
-        "sharpen the westerly shear, blue where they relax it. As "
+        f"∂/∂t (∂{sym}/∂y) = −∂²(v{sym})/∂y², {reading}. As "
         "liuquan18/NAO_eddy_mean_flow_feedback (7second_derivative_heat.py). Grey: 850 hPa below "
-        "ground (1991–2020 JJA surface pressure under 850 hPa), not computed. (a, b) Composite of "
+        "ground (1991–2020 JJA surface pressure under 850 hPa) or one row next to it, not "
+        "computed. (a, b) Composite of "
         f"JJA {events}, the observed summers at or above 90% of the MPI-GE summers of their "
         "10-year window in heatwave days (Fig. 25 a); dots: all three summers have an anomaly of "
         "the same sign (by chance on a quarter of the map). (c–h) The single summers. Dashed box: "
