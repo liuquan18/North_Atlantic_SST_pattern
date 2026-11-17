@@ -467,6 +467,35 @@ def area_mean(da: xr.DataArray, mask: xr.DataArray | None = None) -> xr.DataArra
     return (field * w).sum(("lat", "lon")) / w.sum(("lat", "lon"))
 
 
+def regression_map(field: xr.DataArray, index: xr.DataArray,
+                   sample_dims: tuple[str, ...] = ("year",)) -> xr.Dataset:
+    """
+    Least-squares regression of `field` on `index` at every point, the samples
+    pooled over `sample_dims` (e.g. ("member", "year") for an ensemble).
+
+    Samples where either is missing are skipped point by point. Returns slope
+    (field units per index unit), Pearson r, two-sided p of r (t-test with
+    n - 2 degrees of freedom, samples treated as independent) and n.
+    """
+    from scipy import stats
+
+    x, y = xr.broadcast(index, field)
+    ok = x.notnull() & y.notnull()
+    x, y = x.where(ok), y.where(ok)
+    n = ok.sum(sample_dims)
+    xa = x - x.mean(sample_dims)
+    ya = y - y.mean(sample_dims)
+    sxy = (xa * ya).sum(sample_dims)
+    sxx = (xa ** 2).sum(sample_dims)
+    syy = (ya ** 2).sum(sample_dims)
+    valid = (n >= 3) & (sxx > 0) & (syy > 0)
+    slope = (sxy / sxx).where(valid)
+    r = (sxy / np.sqrt(sxx * syy)).where(valid).clip(-1, 1)
+    t = r * np.sqrt((n - 2) / (1 - r ** 2).clip(min=1e-12))
+    p = xr.apply_ufunc(lambda t, df: 2 * stats.t.sf(np.abs(t), df), t, (n - 2).clip(min=1))
+    return xr.Dataset({"slope": slope, "r": r, "p": p.where(valid), "n": n})
+
+
 # --------------------------------------------------------------------------
 # event composites (figure 7)
 # --------------------------------------------------------------------------

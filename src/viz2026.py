@@ -145,17 +145,19 @@ def panel_aspect(extent=None):
 
 
 def draw_map(ax, field, levels, cmap, extent=None, *, labels_bottom=False,
-             labels_left=False, lon_step=20, lat_step=10, land=True):
+             labels_left=False, lon_step=20, lat_step=10, land=True, norm=None,
+             extend="both"):
     """
     Filled contours of one SST field, with land, coastline and graticule.
-    land=False leaves land unpainted, for atmospheric fields defined there too.
+    land=False leaves land unpainted, for atmospheric fields defined there too;
+    norm (e.g. a BoundaryNorm) for unevenly spaced levels.
     """
     import cartopy.crs as ccrs
     import cartopy.feature as cfeature
 
     pc = ccrs.PlateCarree()
     im = ax.contourf(field.lon, field.lat, field.values, levels=levels,
-                     cmap=cmap, extend="both", transform=pc)
+                     cmap=cmap, norm=norm, extend=extend, transform=pc)
     if land:
         ax.add_feature(cfeature.LAND, facecolor=LAND, zorder=2)
     ax.coastlines(resolution="50m", linewidth=0.4, color=COAST, zorder=3)

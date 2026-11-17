@@ -217,10 +217,10 @@ def season_table(var):
     return pd.concat(rows, ignore_index=True)
 
 
-def detrend(t):
-    """All the quantities with their forced part removed (as fig 8's detrend)."""
+def detrend(t, cols=("hwd", "bd", "blk", "slpd")):
+    """The quantities `cols` with their forced part removed (as fig 8's detrend)."""
     t = t.copy()
-    cols = ["hwd", "bd", "blk", "slpd"]
+    cols = list(cols)
     for key, g in t.groupby("dataset"):
         if g.member.nunique() >= p2.ENSEMBLE_MEAN_MIN_MEMBERS:
             t.loc[g.index, cols] = g[cols] - g.groupby("year")[cols].transform("mean")

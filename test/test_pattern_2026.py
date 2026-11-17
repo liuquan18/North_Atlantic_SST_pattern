@@ -186,3 +186,32 @@ def test_red_sea_is_excluded_but_the_mediterranean_is_not(ones):
     ex = p2.excluded_mask(ones)
     assert bool(ex.sel(lat=22.125, lon=38.125))
     assert not bool(ex.sel(lat=34.125, lon=25.125))
+
+
+def test_regression_map_matches_linregress_pooled_with_gaps():
+    from scipy import stats
+    rng = np.random.default_rng(3)
+    member, year, pts = 4, 30, 5
+    x = xr.DataArray(rng.normal(size=(member, year)), dims=("member", "year"))
+    y = xr.DataArray(rng.normal(size=(member, year, pts)), dims=("member", "year", "pt"))
+    y = y + 0.7 * x
+    y[1, 3, 0] = np.nan
+    x[2, 5] = np.nan
+    out = p2.regression_map(y, x, ("member", "year"))
+    for k in range(pts):
+        xs, ys = x.values.ravel(), y.values[..., k].ravel()
+        ok = np.isfinite(xs) & np.isfinite(ys)
+        ref = stats.linregress(xs[ok], ys[ok])
+        assert float(out.slope[k]) == pytest.approx(ref.slope)
+        assert float(out.r[k]) == pytest.approx(ref.rvalue)
+        assert float(out.p[k]) == pytest.approx(ref.pvalue, rel=1e-6, abs=1e-300)
+        assert int(out.n[k]) == ok.sum()
+
+
+def test_regression_map_is_nan_where_too_few_samples():
+    x = xr.DataArray(np.arange(5.0), dims="year")
+    y = xr.DataArray(np.array([[1.0, np.nan, np.nan, np.nan, 2.0], np.arange(5.0) * 2]),
+                     dims=("pt", "year"))
+    out = p2.regression_map(y, x)
+    assert np.isnan(float(out.slope[0]))
+    assert float(out.slope[1]) == pytest.approx(2.0)
