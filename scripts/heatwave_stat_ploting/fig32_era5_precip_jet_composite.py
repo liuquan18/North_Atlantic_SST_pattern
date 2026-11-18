@@ -8,7 +8,7 @@ ERA5 JJA 1947, 2003 and 2026, laid out as figs 29-31.
   Shading   JJA precipitation anomaly against 1991-2020 (mm/day;
             data/precip/era5_jja_pr_1deg.nc, pre_process/14_precip.sh)
   Contours  the jet: JJA mean u cos(lat) at 300 hPa of the summer (black) and
-            of 1991-2020 (grey dashed), the same levels as the maps of fig 31
+            of 1991-2020 (grey dashed), every 3 m/s from 6
             (data/circulation/era5_jja_ua300_1deg.nc, pre_process/15_ua300.sh)
   Dots (a)  all three summers have a precipitation anomaly of one sign
 
@@ -40,7 +40,10 @@ YEARS = fig25.ERA5_EVENTS
 OUT = p2.FIG_DIR / "fig32_era5_precip_jet300_composite_hwd.png"
 NCOL = 2
 STIPPLE = 2
-JET_LEVELS = fig31.JET_LEVELS
+#: JJA zonal wind at 300 hPa (pre_process/15_ua300.sh)
+UA_DIR = p2.PROJECT_ROOT / "data" / "circulation"
+#: contours of u cos(lat) (m/s)
+JET_LEVELS = np.arange(6, 31, 3)
 CLIM_JET = "#8a8f98"
 BOXES = fig29.BOXES
 
@@ -50,7 +53,7 @@ def fields():
     YEARS and of 1991-2020, and GPCP's precipitation anomaly."""
     with xr.open_dataset(fig31.PR_DIR / "era5_jja_pr_1deg.nc") as ds:
         pr = ds.pr.load()
-    with xr.open_dataset(fig31.UA_DIR / "era5_jja_ua300_1deg.nc") as ds:
+    with xr.open_dataset(UA_DIR / "era5_jja_ua300_1deg.nc") as ds:
         u = ds.ua300.load() * np.cos(np.deg2rad(ds.lat))
     with xr.open_dataset(fig31.PR_DIR / "gpcp_jja_pr_1deg.nc") as ds:
         gp = ds.pr.load()

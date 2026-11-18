@@ -42,9 +42,10 @@ Outputs (figures/pattern_2026/):
         least 90% of the single-member slopes share the sign of the pooled one)
   fig31_precip_on_sst_index_corr_map{,_detrended}  as the slope maps for the
         correlation r (same fits, so the same dots)
-  Both map sets carry the jet as contours: the JJA mean of u cos(lat) at
-  300 hPa over the seasons of the panel (data/circulation/<ds>_jja_ua300_1deg.nc
-  from pre_process/15_ua300.sh; ICON-EERIE r1 only, GPCP with ERA5's wind).
+  Both map sets carry Z300 as contours, regressed on (slope maps) or correlated
+  with (r maps) the same index over the same seasons, detrended alike
+  (data/sst_anomaly/<ds>_jja_z300_anom_1deg.nc; ICON-EERIE r1 and MPI-ER r2
+  only, ICON-EPOC from 1991, GPCP with ERA5's Z300).
   fig31_precip_sst_climatology_map  mean JJA precipitation (shading) and SST
         (contours) over the seasons of each panel of the maps above; the SST is
         the 1991-2020 climatology (data/sst_anomaly/<ds>_jja_sst_clim_na025.nc,
@@ -88,10 +89,10 @@ PAIRS = [("sst_nal", "pr_nal", "NAL precip on NAL SST"),
 COLS = ["sst_nal", "sst_med", "bd", "pr_nal", "pr_med", "pr_eur"]
 TICK = dict(fig28.TICK, **{"ICON-EERIE r1–r3": "ICON-EERIE r1–r3"})
 NCOL = 3
-#: JJA zonal wind at 300 hPa (pre_process/15_ua300.sh), same stems as the precipitation
-UA_DIR = p2.PROJECT_ROOT / "data" / "circulation"
-#: contours of the u cos(lat) climatology (m/s)
-JET_LEVELS = np.arange(6, 31, 3)
+#: candidate contour intervals of the Z300 maps: slope (m per degC) and r
+Z_STEPS = {"slope": (2, 4, 5, 10, 20, 25, 50), "r": (0.1, 0.2)}
+#: at most this many contours of one sign
+Z_MAX_LINES = 6
 
 
 # --------------------------------------------------------------------------
@@ -137,29 +138,24 @@ def sst_key(key):
     return "ERA5" if key == "GPCP" else key
 
 
-_UA = {}
+_Z300 = {}
 
 
-def uwind(key):
-    """(member, year, lat, lon) absolute JJA zonal wind at 300 hPa (m/s); GPCP takes ERA5's."""
+def z300(key):
+    """
+    (member, year, lat, lon) JJA Z300 anomaly (m) against 1991-2020
+    (data/sst_anomaly/<ds>_jja_z300_anom_1deg.nc, pre_process/09-10, 12); GPCP
+    takes ERA5's. ICON-EERIE r1 and MPI-ER r2 only, ICON-EPOC from 1991.
+    """
     key = sst_key(key)
-    if key not in _UA:
-        with xr.open_dataset(UA_DIR / f"{PR_STEM[key]}_jja_ua300_1deg.nc") as ds:
-            u = ds.ua300.load()
-        _UA[key] = u.expand_dims(member=[1]) if "member" not in u.dims else u
-    return _UA[key]
-
-
-def jet_climatology(key, g):
-    """
-    JJA mean of u cos(lat) at 300 hPa (m/s) over the seasons (member, year) of
-    the panel rows `g`. Members without upper-air output (ICON-EERIE r2, r3)
-    are left out; a missing season of the others raises.
-    """
-    u = uwind(key)
-    parts = [u.sel(member=m, year=np.sort(gm.year.values), drop=True)
-             for m, gm in g.groupby("member") if m in u.member.values]
-    return xr.concat(parts, "year").mean("year") * np.cos(np.deg2rad(u.lat))
+    if key not in _Z300:
+        with xr.open_dataset(p2.DATA_DIR / f"{PR_STEM[key]}_jja_z300_anom_1deg.nc") as ds:
+            z = ds.z300.load()
+        if "time" in z.dims:
+            z = z.squeeze(drop=True)
+            z = z.assign_coords(year=z.time.dt.year).swap_dims(time="year").drop_vars("time")
+        _Z300[key] = z.expand_dims(member=[1]) if "member" not in z.dims else z
+    return _Z300[key]
 
 
 def season_weights(g, members):
@@ -403,18 +399,24 @@ def bars(res, spread, version, lims, out):
 # --------------------------------------------------------------------------
 # maps
 # --------------------------------------------------------------------------
-def detrended_field(key, g):
+def season_field(field, g):
     """
-    The precipitation anomaly of `key` over the seasons (member, year) of its
-    table rows `g`, with the forced part removed as fig28.detrend does for the
-    box means: MPI-GE minus its ensemble mean, every other record per member
-    minus its own linear trend over those seasons.
+    A (member, year, ...) field over the seasons of the table rows `g`, members
+    it lacks left out, seasons it lacks NaN (ICON-EERIE Z300: r1 only).
     """
-    pa = precip(key)
-    out = []
-    for m, gm in g.groupby("member"):
-        out.append(pa.sel(member=m, year=np.sort(gm.year.values)))
-    f = xr.concat(out, "member", join="outer")
+    parts = [field.sel(member=[m]).reindex(year=np.sort(gm.year.values))
+             for m, gm in g.groupby("member") if m in field.member.values]
+    return xr.concat(parts, "member", join="outer")
+
+
+def detrended_field(field, g):
+    """
+    `field` (precipitation or Z300 anomaly) over the seasons (member, year) of
+    the table rows `g`, with the forced part removed as fig28.detrend does for
+    the box means: MPI-GE minus its ensemble mean, every other record per
+    member minus its own linear trend over those seasons.
+    """
+    f = season_field(field, g)
     if g.member.nunique() >= p2.ENSEMBLE_MEAN_MIN_MEMBERS:
         return f - f.mean("member")
     res = []
@@ -427,29 +429,34 @@ def detrended_field(key, g):
     return xr.concat(res, "member", join="outer")
 
 
-def raw_field(key, g):
-    pa = precip(key)
-    return xr.concat([pa.sel(member=m, year=np.sort(gm.year.values))
-                      for m, gm in g.groupby("member")], "member", join="outer")
+def raw_field(field, g):
+    return season_field(field, g)
 
 
 def map_stats(t, detrended):
-    """Per subset label: pooled regression of precipitation on MED − NAL, sign agreement for MPI-GE."""
+    """
+    Per subset label: pooled regression of precipitation on MED − NAL (with the
+    sign agreement of MPI-GE's members), and of Z300 on the same index over the
+    same seasons where it exists, the two fields detrended alike.
+    """
     out = {}
     fields = {}
+    make = detrended_field if detrended else raw_field
     for label, key, g in subsets(t):
         whole = t[t.dataset == key]
         if key not in fields:
-            fields[key] = (detrended_field if detrended else raw_field)(key, whole)
+            fields[key] = (make(precip(key), whole), make(z300(key), whole))
+        pf, zf = fields[key]
         idx = g.set_index(["member", "year"]).bd.to_xarray()
-        f = fields[key].sel(member=idx.member, year=idx.year)
+        f = pf.sel(member=idx.member, year=idx.year)
         st = p2.regression_map(f, idx, ("member", "year"))
         st["sig"] = st.p < 0.05
         if key == "MPI-GE":
             per = p2.regression_map(f, idx, ("year",)).slope
             st["sig"] = (np.sign(per) == np.sign(st.slope)).mean("member") >= 0.9
+        z = zf.reindex(member=idx.member, year=idx.year)
         out[label] = dict(key=key, st=st, n=len(g), years=(g.year.min(), g.year.max()),
-                          jet=jet_climatology(key, g))
+                          z=p2.regression_map(z, idx, ("member", "year")))
     return out
 
 
@@ -561,7 +568,8 @@ def draw_labelled_contours(ax, field, levels, fmt, lw=0.8):
     lon0, lon1, lat0, lat1 = vz.MAP_EXTENT
     pc = ccrs.PlateCarree()
     ax.contour(field.lon, field.lat, field.values, levels=levels, colors=vz.INK,
-               linewidths=lw, transform=pc, zorder=5)
+               linewidths=lw, linestyles=["--" if v < 0 else "-" for v in levels],
+               transform=pc, zorder=5)
     inner = field.sel(lat=slice(lat0 + 3, lat1 - 3), lon=slice(lon0 + 5, lon1 - 5))
     ci = ax.contour(inner.lon, inner.lat, inner.values, levels=levels, colors="none",
                     transform=pc)
@@ -575,15 +583,31 @@ def panel_title(ax, i, text):
                  color=vz.INK, pad=3)
 
 
-JET_CAPTION = (
-    "Black contours: the jet, the JJA mean of u cos φ at 300 hPa over the same seasons "
-    f"(every {JET_LEVELS[1] - JET_LEVELS[0]:.0f} m s⁻¹ from {JET_LEVELS[0]:.0f}, not "
-    "detrended); MPI-GE over all its members, ICON-EERIE r1 only (r2 and r3 have no "
-    "upper-air output after 1993), GPCP with ERA5's wind, ICON-EPOC and its control "
-    "interpolated to 300 hPa from monthly model-level means. ")
+def z300_levels(maps, field):
+    """Symmetric Z300 contour levels, zero left out, at most Z_MAX_LINES of one sign over the map."""
+    zmax = max(float(np.abs(in_view(m["z"][field])).max()) for ms in maps for m in ms.values())
+    step = next((s for s in Z_STEPS[field] if zmax / s <= Z_MAX_LINES), Z_STEPS[field][-1])
+    n = int(np.floor(zmax / step))
+    return np.array([k * step for k in range(-n, n + 1) if k != 0]), step
 
 
-def map_figure(maps, detrended, vmax, out, field="slope"):
+def in_view(x):
+    lon0, lon1, lat0, lat1 = vz.MAP_EXTENT
+    return x.sel(lon=slice(lon0, lon1), lat=slice(lat0, lat1))
+
+
+def z300_caption(field, step):
+    what = ("regressed on" if field == "slope" else "correlated with")
+    unit = " m °C⁻¹" if field == "slope" else ""
+    return (
+        f"Black contours: the JJA 300 hPa geopotential height anomaly {what} the same index over "
+        f"the same seasons and detrended the same way, every {step:g}{unit}, negative dashed, "
+        "zero omitted; ICON-EERIE r1 only and MPI-ER r2 (the runs with upper-air output), "
+        "ICON-EPOC from 1991, GPCP with ERA5's Z300; ICON-EPOC's control interpolated to 300 hPa "
+        "from monthly model-level means. ")
+
+
+def map_figure(maps, detrended, vmax, zlevels, zstep, out, field="slope"):
     spec = MAP_FIELDS[field]
     lon0, lon1, lat0, lat1 = vz.MAP_EXTENT
     box = dict(lat=slice(lat0, lat1), lon=slice(lon0, lon1))
@@ -593,7 +617,7 @@ def map_figure(maps, detrended, vmax, out, field="slope"):
         spec["caption"] + ", one panel per bar of the bar figure, the same seasons. "
         "Dots (every second grid point): p < 0.05, seasons treated as independent; for MPI-GE, "
         "where the pooled p is small almost everywhere, where at least 90% of the single-member "
-        "slopes share the sign of the pooled one. " + JET_CAPTION
+        "slopes share the sign of the pooled one. " + z300_caption(field, zstep)
         + map_caption_common() + detrend_text(detrended))
     fig, axes, geo = map_canvas(len(maps), caption)
     im = None
@@ -605,7 +629,7 @@ def map_figure(maps, detrended, vmax, out, field="slope"):
         lon2, lat2 = np.meshgrid(sig.lon, sig.lat)
         ax.scatter(lon2[sig.values], lat2[sig.values], s=1.1, color=vz.INK, alpha=0.7, lw=0,
                    transform=ccrs.PlateCarree(), zorder=4.5)
-        draw_labelled_contours(ax, m["jet"], JET_LEVELS, "%d")
+        draw_labelled_contours(ax, m["z"][field], zlevels, "%g")
         panel_title(ax, i, map_title(lab, m))
     finish_map(fig, im, geo, spec["heading"] + (", detrended" if detrended else ""),
                spec["cbar"], ticks, spec["fmt"],
@@ -687,10 +711,11 @@ def main():
         check_consistency(ms, res, "detrended" if detrended else "as is")
     for field, spec in MAP_FIELDS.items():
         vmax = nice_vmax(maps.values(), field)
+        zlevels, zstep = z300_levels(maps.values(), field)
         for detrended, ms in maps.items():
             name = (f"fig31_precip_on_sst_index_{spec['stem']}_map"
                     + ("_detrended" if detrended else ""))
-            map_figure(ms, detrended, vmax, p2.FIG_DIR / f"{name}.png", field)
+            map_figure(ms, detrended, vmax, zlevels, zstep, p2.FIG_DIR / f"{name}.png", field)
     climatology_figure(climatology_stats(t),
                        p2.FIG_DIR / "fig31_precip_sst_climatology_map.png")
 
