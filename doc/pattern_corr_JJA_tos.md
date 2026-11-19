@@ -3,7 +3,7 @@
 Supersedes the analysis in `pattern_corr_JJA.pptx`, which used `Amon/ts` (surface
 temperature, land+ocean) masked by land fraction as a stand-in for SST. This
 version uses `Omon/tos` — the model's actual sea surface temperature — and
-also cuts the compute footprint significantly. See [CLAUDE.md](../CLAUDE.md)
+also cuts the compute footprint significantly. See [AGENTS.md](../AGENTS.md)
 for the data paths and environment notes referenced below.
 
 ## What changed and why

@@ -57,7 +57,7 @@ yinc      = 0.25
 GRIDEOF
 fi
 
-# Conda env for the Python steps (see CLAUDE.md for the PYTHONNOUSERSITE gotcha)
+# Conda env for the Python steps (see AGENTS.md for the PYTHONNOUSERSITE gotcha)
 activate_python() {
     # conda's magics activation hook dereferences MAGPLUS_HOME unguarded, which
     # aborts under `set -u`; relax it just for the activation.
