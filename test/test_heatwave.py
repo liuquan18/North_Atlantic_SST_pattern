@@ -87,3 +87,23 @@ def test_threshold_is_90th_percentile_of_15_day_pool():
     assert pool.shape[0] == 30 * 15
     assert np.allclose(thr[182], np.percentile(pool, 90, axis=0))
     assert np.isnan(thr[181]).all()
+
+
+def test_heatwave_days_sum_to_season_hwd():
+    """heatwave_days must flag exactly the events season_metrics counts:
+    data/heatwave_boxmean/ is built from one, data/heatwave/ from the other."""
+    t, doy = _year()
+    rng = np.random.default_rng(1)
+    a = rng.normal(size=(len(t), 50))
+    thr = np.full_like(a, 0.8)                 # ~20% exceedance: many 1-5 day runs
+    hw_days = hw.heatwave_days(a, thr, doy)
+    jja = (doy >= hw.JJA_DOY[0]) & (doy <= hw.JJA_DOY[1])
+    assert np.array_equal(hw_days[jja].sum(0), hw.season_metrics(a, thr, doy)["hwd"])
+    outside = (doy < hw.DETECT_DOY[0]) | (doy > hw.DETECT_DOY[1])
+    assert not hw_days[outside].any(), "April/October days are never heatwave days"
+
+
+def test_area_fraction_is_weighted_share():
+    flags = np.array([[True, False], [True, True], [False, False]])
+    w = np.array([3.0, 1.0])
+    assert np.allclose(hw.area_fraction(flags, w), [0.75, 1.0, 0.0])

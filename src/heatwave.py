@@ -60,6 +60,13 @@ REGION = {"lon": (-15.0, 45.0), "lat": (30.0, 72.0)}
 MEAN_BOX = {"lon": (-10.0, 30.0), "lat": (35.0, 60.0)}
 MEAN_BOX_LABEL = "35–60°N, 10°W–30°E"
 
+#: A day is a heatwave day of the MEAN_BOX region when at least this share of
+#: its land area (cos-latitude weighted) is inside a heatwave
+#: (`heatwave_days`). One grid-point heatwave is too local to call a regional
+#: event; 20% of the box is ~ the area of Italy.
+BOX_FRACTION = 0.20
+BOX_DATA_DIR = PROJECT_ROOT / "data" / "heatwave_boxmean"
+
 #: dataset key (as in src/pattern_2026.py) -> file stem.
 DATASETS = {
     "ERA5": "era5",
@@ -165,6 +172,36 @@ def run_length(mask: np.ndarray) -> np.ndarray:
     for t in range(n - 1, -1, -1):
         bwd[t] = np.where(mask[t], (bwd[t + 1] if t < n - 1 else 0) + 1, 0)
     return np.where(mask, fwd + bwd - 1, 0)
+
+
+def heatwave_days(anom: np.ndarray, thr: np.ndarray, doy: np.ndarray,
+                  min_duration: int = MIN_DURATION) -> np.ndarray:
+    """
+    True on every day (of one year's consecutive record) that belongs to a
+    heatwave, False outside the May-Sep detection window -- the same events
+    as `season_metrics`, so summing over the JJA days gives its `hwd`
+    (checked in test_heatwave.py: the two must not drift apart). An event is
+    cut at the window edges, exactly as there.
+
+    anom, thr : (day, point); doy : (day,). Returns bool (day, point).
+    """
+    win = (doy >= DETECT_DOY[0]) & (doy <= DETECT_DOY[1])
+    if np.any(np.diff(doy[win]) != 1):
+        raise ValueError("detection window is not a consecutive daily series")
+    out = np.zeros(anom.shape, dtype=bool)
+    out[win] = run_length(anom[win] > thr[win]) >= min_duration   # NaN compares False
+    return out
+
+
+def area_fraction(flags: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    """
+    Area-weighted share of the points that are True, per day.
+
+    flags : (day, point) bool; weights : (point,), e.g. cos(lat) of the land
+    points of a box. Returns (day,), in [0, 1].
+    """
+    w = np.asarray(weights, dtype=np.float64)
+    return flags.astype(np.float64) @ w / w.sum()
 
 
 def season_metrics(anom: np.ndarray, thr: np.ndarray, doy: np.ndarray,
