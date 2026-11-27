@@ -245,3 +245,20 @@ def test_lagged_sums_peak_when_p_leads_an_integrating_s():
     r = p2.corr_from_sums(p2.lagged_sums(s, p, np.ones(len(p), bool), lags))
     assert lags[int(np.argmax(r))] == -1
     assert abs(r[lags.index(5)]) < 0.05
+
+
+def test_pattern_projection_recovers_amplitude_and_ignores_orthogonal(noise):
+    """field = a P + Q with Q orthogonal to P (weighted) must project to a, per time step."""
+    w = np.cos(np.deg2rad(noise.lat)) * xr.ones_like(noise.lon)
+    rng = np.random.RandomState(1)
+    q = xr.DataArray(rng.randn(*noise.shape), coords=noise.coords)
+    q = q - (w * q * noise).sum() / (w * noise ** 2).sum() * noise
+    amp = xr.DataArray([-0.5, 0.0, 2.0], dims="time")
+    a = p2.pattern_projection(amp * noise + q, noise)
+    assert np.allclose(a.values, amp.values)
+
+
+def test_pattern_projection_skips_missing_points(noise):
+    """Points missing in the field drop out of numerator and denominator alike."""
+    field = (3 * noise).where(noise.lat > 40)
+    assert float(p2.pattern_projection(field, noise)) == pytest.approx(3.0)

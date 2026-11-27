@@ -347,6 +347,30 @@ def pattern_corr(field: xr.DataArray, ref: xr.DataArray, *, centered: bool,
     return (num / den).where(den > 0)
 
 
+def pattern_projection(field: xr.DataArray, pattern: xr.DataArray,
+                       spatial_dims=("lat", "lon")) -> xr.DataArray:
+    """
+    Amplitude a of the area-weighted least-squares fit field ~ a * pattern:
+
+        a = sum w x P / sum w P^2,   w = cos(lat), over points valid in both
+
+    1 = the pattern at its own strength, 0 = nothing of it (or orthogonal), < 0 =
+    the opposite sign. Uncentred on purpose: remove the box mean from field and
+    pattern beforehand if the mean must not count. Unlike pattern_corr it keeps
+    the amplitude, so a weak day that looks like the pattern stays small; the
+    denominator is taken over the points valid in each field (a day missing
+    part of the domain is not penalised for it). Extra dimensions of `field`
+    (time, ...) are broadcast over.
+    """
+    spatial_dims = list(spatial_dims)
+    w = np.cos(np.deg2rad(field["lat"])) * xr.ones_like(field["lon"])
+    valid = field.notnull() & pattern.notnull()
+    wv = w.where(valid)
+    num = (wv * field * pattern).sum(spatial_dims)
+    den = (wv * pattern ** 2).sum(spatial_dims)
+    return (num / den).where(den > 0)
+
+
 #: Variants drawn in the figures. The analysis computes and stores both, but
 #: they give near-identical correlations here -- JJA 2026's basin-mean warmth is
 #: almost all the global signal (box +0.66 degC against a global ocean mean of
