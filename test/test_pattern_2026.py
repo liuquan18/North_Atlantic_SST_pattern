@@ -215,3 +215,33 @@ def test_regression_map_is_nan_where_too_few_samples():
     out = p2.regression_map(y, x)
     assert np.isnan(float(out.slope[0]))
     assert float(out.slope[1]) == pytest.approx(2.0)
+
+
+def test_lagged_sums_match_corrcoef_within_records():
+    rng = np.random.default_rng(5)
+    lags = range(-5, 6)
+    years = [rng.normal(size=(2, 60)) for _ in range(4)]
+    base = np.zeros(60, bool)
+    base[10:50] = True
+    total = sum(p2.lagged_sums(s, p, base, lags) for s, p in years)
+    r = p2.corr_from_sums(total)
+    for k, lag in enumerate(lags):
+        a = np.concatenate([s[10:50] for s, _ in years])
+        b = np.concatenate([p[10 + lag:50 + lag] for _, p in years])
+        assert r[k] == pytest.approx(np.corrcoef(a, b)[0, 1])
+    # a series with itself: r = 1 at lag 0
+    s = years[0][0]
+    assert p2.corr_from_sums(p2.lagged_sums(s, s, base, [0]))[0] == pytest.approx(1.0)
+
+
+def test_lagged_sums_peak_when_p_leads_an_integrating_s():
+    # s integrates p (s_t = 0.8 s_{t-1} + p_{t-1}): p leads, so r peaks at lag -1
+    rng = np.random.default_rng(7)
+    p = rng.normal(size=5000)
+    s = np.zeros_like(p)
+    for t in range(1, len(p)):
+        s[t] = 0.8 * s[t - 1] + p[t - 1]
+    lags = list(range(-10, 11))
+    r = p2.corr_from_sums(p2.lagged_sums(s, p, np.ones(len(p), bool), lags))
+    assert lags[int(np.argmax(r))] == -1
+    assert abs(r[lags.index(5)]) < 0.05

@@ -467,6 +467,39 @@ def area_mean(da: xr.DataArray, mask: xr.DataArray | None = None) -> xr.DataArra
     return (field * w).sum(("lat", "lon")) / w.sum(("lat", "lon"))
 
 
+def lagged_sums(s, p, base, lags) -> np.ndarray:
+    """
+    Pair sums of s(t) with p(t + lag) for each lag, over the base days t of one
+    record: (n, sum s, sum p, sum s^2, sum p^2, sum s p) per lag, shape (lags, 6).
+
+    `s`, `p`, `base` are 1-D over one gap-free daily axis (one season); pairs
+    whose t + lag falls outside the record or that hold a NaN are skipped. Sums
+    of several records (years) add up to the pooled statistics, so a
+    year-bootstrap is a reweighting of the per-year sums (corr_from_sums).
+    lag > 0: p after s (s leads); lag < 0: p before s (p leads).
+    """
+    s, p = np.asarray(s, np.float64), np.asarray(p, np.float64)
+    idx = np.flatnonzero(base)
+    out = np.zeros((len(lags), 6))
+    for k, lag in enumerate(lags):
+        j = idx + lag
+        ok = (j >= 0) & (j < len(p))
+        a, b = s[idx[ok]], p[j[ok]]
+        f = np.isfinite(a) & np.isfinite(b)
+        a, b = a[f], b[f]
+        out[k] = (len(a), a.sum(), b.sum(), (a * a).sum(), (b * b).sum(), (a * b).sum())
+    return out
+
+
+def corr_from_sums(sums: np.ndarray) -> np.ndarray:
+    """Pearson r from pair sums (..., 6) of lagged_sums (summed over records)."""
+    n, sx, sy, sxx, syy, sxy = np.moveaxis(np.asarray(sums, np.float64), -1, 0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        cov = sxy - sx * sy / n
+        vx, vy = sxx - sx ** 2 / n, syy - sy ** 2 / n
+        return np.where((n > 2) & (vx > 0) & (vy > 0), cov / np.sqrt(vx * vy), np.nan)
+
+
 def regression_map(field: xr.DataArray, index: xr.DataArray,
                    sample_dims: tuple[str, ...] = ("year",)) -> xr.Dataset:
     """

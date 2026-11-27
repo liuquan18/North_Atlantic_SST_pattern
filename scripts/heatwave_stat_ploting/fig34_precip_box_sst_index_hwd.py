@@ -1,5 +1,6 @@
 """
-Figure 34 -- JJA precipitation west of Europe against the MED - NAL SST
+Figure 34 -- JJA precipitation over the eastern North Atlantic and western
+Europe against the MED - NAL SST
 contrast, summer by summer, coloured by the summer's heatwave days: one
 scatter panel per dataset.
 
@@ -7,7 +8,7 @@ scatter panel per dataset.
   y    JJA precipitation anomaly against 1991-2020, cos-lat mean over BOX
        (40-60N, 30W-0, land and sea; data/precip/<ds>_jja_pr_1deg.nc); with
        the argument `diff`, that mean minus the one over BOX_E (40-60N, 0-30E):
-       positive when it is wetter west of 0 deg than over Europe (output
+       positive when it is wetter over the eastern Atlantic than over Europe (output
        fig34_precip_boxdiff_sst_index_hwd*)
   hue  land-mean JJA heatwave days over src.heatwave.MEAN_BOX
        (data/heatwave_stats/season_table.csv)
@@ -54,10 +55,10 @@ YVARS = {
                 desc=f"the precipitation anomaly averaged over {BOX_LABEL} (land and sea, mm/day)"),
     "diff": dict(out="fig34_precip_boxdiff_sst_index_hwd",
                  ylabel="Precipitation difference\nW − E (mm/day)",
-                 head=f"The precipitation difference {BOX_LABEL} minus {BOX_E_LABEL}",
+                 head="Precipitation W − E (40–60°N, 30°W–0° minus 0–30°E)",
                  desc=(f"the precipitation anomaly averaged over {BOX_LABEL} (W) minus that over "
-                       f"{BOX_E_LABEL} (E), land and sea, mm/day; positive: wetter west of 0° "
-                       "than over Europe")),
+                       f"{BOX_E_LABEL} (E), land and sea, mm/day; positive: wetter over the "
+                       "eastern Atlantic than over Europe")),
 }
 KEYS = fig28.KEYS + ["GPCP"]
 PERIOD, LATE = fig28.PERIOD, fig28.LATE
@@ -168,8 +169,9 @@ def figure(t, detrended, lims, out, var):
         ax.axhline(0, color=vz.INK_MUTED, lw=0.5, zorder=1)
         ax.axvline(0, color=vz.INK_MUTED, lw=0.5, zorder=1)
         star = "*" if p < 0.05 else ""
-        ax.text(0.97, 0.97, f"r = {r:+.2f}{star}\nslope {slope:+.2f}\nn = {len(g)}",
-                transform=ax.transAxes, ha="right", va="top", fontsize=fs - 1.5, color=vz.INK,
+        # lower right: the emptiest corner under the positive slopes
+        ax.text(0.97, 0.03, f"r = {r:+.2f}{star}\nslope {slope:+.2f}\nn = {len(g)}",
+                transform=ax.transAxes, ha="right", va="bottom", fontsize=fs - 1.5, color=vz.INK,
                 linespacing=1.3, bbox=dict(facecolor="white", alpha=0.8, edgecolor="none", pad=1))
         if key in ("ERA5", "GPCP"):
             for y, (off, ha) in EVENTS.items():
@@ -195,8 +197,8 @@ def figure(t, detrended, lims, out, var):
     cb = fig.colorbar(sc, cax=cax, orientation="horizontal", extend=extend)
     cb.set_label(cbar_label, fontsize=fs, color=vz.INK_SOFT)
     cb.ax.tick_params(labelsize=fs - 1)
-    head = (f"{yv['head']} against the {DL} SST contrast, coloured by "
-            "heatwave days" + (", detrended" if detrended else ""))
+    head = (f"{yv['head']} against {DL} SST, coloured by heatwave days"
+            + (", detrended" if detrended else ""))
     fig.text(0.012, (caption_in - 0.04) / height, head, ha="left", va="top", fontsize=fs,
              fontweight="bold", color=vz.INK)
     fig.text(0.012, (caption_in - fig22.CAPTION_HEAD_IN) / height, text, ha="left", va="top",
