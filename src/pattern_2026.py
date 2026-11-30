@@ -494,24 +494,29 @@ def area_mean(da: xr.DataArray, mask: xr.DataArray | None = None) -> xr.DataArra
 def lagged_sums(s, p, base, lags) -> np.ndarray:
     """
     Pair sums of s(t) with p(t + lag) for each lag, over the base days t of one
-    record: (n, sum s, sum p, sum s^2, sum p^2, sum s p) per lag, shape (lags, 6).
+    record: (n, sum s, sum p, sum s^2, sum p^2, sum s p) per lag, shape (lags, 6),
+    or (lags, ..., 6) when `s` and `p` are (time, ...) arrays (one set of sums
+    per point, NaN pairs skipped point by point).
 
-    `s`, `p`, `base` are 1-D over one gap-free daily axis (one season); pairs
-    whose t + lag falls outside the record or that hold a NaN are skipped. Sums
-    of several records (years) add up to the pooled statistics, so a
-    year-bootstrap is a reweighting of the per-year sums (corr_from_sums).
+    `s`, `p` share one gap-free daily axis (one season, axis 0); `base` is 1-D
+    over it. Pairs whose t + lag falls outside the record or that hold a NaN are
+    skipped. Sums of several records (years) add up to the pooled statistics,
+    so a year-bootstrap is a reweighting of the per-year sums (corr_from_sums).
     lag > 0: p after s (s leads); lag < 0: p before s (p leads).
     """
     s, p = np.asarray(s, np.float64), np.asarray(p, np.float64)
+    if s.shape != p.shape:
+        raise ValueError(f"s {s.shape} and p {p.shape} differ")
     idx = np.flatnonzero(base)
-    out = np.zeros((len(lags), 6))
+    out = np.zeros((len(lags),) + s.shape[1:] + (6,))
     for k, lag in enumerate(lags):
         j = idx + lag
         ok = (j >= 0) & (j < len(p))
         a, b = s[idx[ok]], p[j[ok]]
         f = np.isfinite(a) & np.isfinite(b)
-        a, b = a[f], b[f]
-        out[k] = (len(a), a.sum(), b.sum(), (a * a).sum(), (b * b).sum(), (a * b).sum())
+        a, b = np.where(f, a, 0.0), np.where(f, b, 0.0)
+        out[k] = np.stack([f.sum(0), a.sum(0), b.sum(0), (a * a).sum(0), (b * b).sum(0),
+                           (a * b).sum(0)], axis=-1)
     return out
 
 

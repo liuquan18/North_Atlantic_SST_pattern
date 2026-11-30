@@ -234,6 +234,23 @@ def test_lagged_sums_match_corrcoef_within_records():
     assert p2.corr_from_sums(p2.lagged_sums(s, s, base, [0]))[0] == pytest.approx(1.0)
 
 
+def test_lagged_sums_points_match_one_by_one():
+    """(time, points) input gives, point by point, the sums of the 1-D call,
+    with NaNs skipped per point (a land cell's gaps do not drop the others)."""
+    rng = np.random.default_rng(3)
+    s, p = rng.normal(size=(60, 4)), rng.normal(size=(60, 4))
+    s[5:9, 1] = np.nan
+    p[20, 2] = np.nan
+    base = np.zeros(60, bool)
+    base[10:50] = True
+    lags = [-3, 0, 2]
+    both = p2.lagged_sums(s, p, base, lags)
+    assert both.shape == (3, 4, 6)
+    for i in range(4):
+        np.testing.assert_allclose(both[:, i], p2.lagged_sums(s[:, i], p[:, i], base, lags),
+                                   err_msg="exact: the same pairs summed in the same order")
+
+
 def test_lagged_sums_peak_when_p_leads_an_integrating_s():
     # s integrates p (s_t = 0.8 s_{t-1} + p_{t-1}): p leads, so r peaks at lag -1
     rng = np.random.default_rng(7)
