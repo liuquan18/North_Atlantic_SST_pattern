@@ -25,7 +25,18 @@ averaged over the days it has, as long as that is more than half the window.
 That leaves 1 May .. 30 Sep (the stored May-Sep anomalies) fully covered.
 
 All functions take numpy arrays (time, point) or (time, ...); the drivers do
-the xarray bookkeeping.
+the xarray bookkeeping -- except `synoptic`, which works on the stored
+xarray products.
+
+Synoptic band
+-------------
+`synoptic` is the 2-10 day Lanczos band-pass of src/eddy.py applied to these
+anomalies, one summer at a time. From the anomaly, not the raw series: the
+filter is linear, bp(raw) = bp(anom) + bp(clim), and its response to the
+seasonal cycle is small but not zero where the cycle is steep (May, September);
+filtering the anomaly makes it exactly zero. No year mean needs removing
+first: the band-pass rejects the mean of each summer, its interannual signal
+and the trend along with everything slower than ~10 days.
 """
 
 from __future__ import annotations
@@ -34,7 +45,9 @@ import warnings
 from pathlib import Path
 
 import numpy as np
+import xarray as xr
 
+from src import eddy as ed
 from src import heatwave as hw
 
 PROJECT_ROOT = Path("/work/mh0033/m300883/North_Atlantic_SST_pattern")
@@ -136,3 +149,25 @@ def ref_mask(years: np.ndarray, period=CLIM_PERIOD) -> np.ndarray:
     if len(have) != period[1] - period[0] + 1:
         raise ValueError(f"reference period {period} incomplete: have {have}")
     return ref
+
+
+def synoptic(da: xr.DataArray, nwts: int = ed.NWTS, long_period: float = 10.0) -> xr.DataArray:
+    """
+    2-10 day (default) Lanczos band-pass (ed.bandpass) of a daily anomaly
+    product, each year's segment separately.
+
+    Why per year: the products store 1 May - 30 Sep of every year, so the time
+    axis jumps from 30 September to 1 May of the next year. Filtered along the
+    whole axis, the days within nwts // 2 of that jump would be computed from two
+    different summers and look valid. Per year they are NaN instead: 1-30 May and
+    1-30 Sep with 61 weights, which leaves 31 May - 31 August complete. Each segment must be gap-free daily; a missing day raises.
+    """
+    parts = []
+    for year, seg in da.groupby("time.year"):
+        step = np.diff(seg.indexes["time"].values).astype("timedelta64[D]").astype(int)
+        if np.any(step != 1):
+            raise ValueError(f"{year}: time axis is not gap-free daily")
+        parts.append(ed.bandpass(seg, "time", nwts, long_period))
+    out = xr.concat(parts, "time")
+    out.attrs = dict(parts[0].attrs, removed="seasonal cycle, then band-passed per year (synoptic band)")
+    return out

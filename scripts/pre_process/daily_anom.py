@@ -1,10 +1,12 @@
 """
 Daily anomalies for 19_era5_daily_anom.sh (see there for sources and grids).
 
-  anom    all three variables: read the April-October raw years from
+  anom [var ...]
+          the variables named (default: sst z300 pr, the three of 19; thf and slhf
+          are 20_era5_daily_thf.sh's): read the April-October raw years from
           ${WORK}/raw/<var>/, form the anomaly against the smoothed 1991-2020
           calendar-day climatology (src/daily_anomaly.py), keep May-September.
-          Z300 and precip (already on GRID_D1) are written straight to
+          Z300, precip, thf and slhf (already on GRID_D1) are written straight to
           data/daily_anomaly/; SST (native N320 subset) goes per year to
           ${WORK}/anom/sst/ for remapping, its climatology as sst_clim.nc
           with a dummy 2001 time axis (cdo does not carry a `doy` dimension
@@ -43,7 +45,17 @@ VARS = {
     "pr": dict(units="mm/day", long_name="daily total precipitation anomaly",
                source="ERA5 E5/sf/fc/1D code 228 x 1000",
                grid="1 deg, 10-80N, 100W-60E (cell centres on x.5), remapcon from N320"),
+    "thf": dict(units="W m-2", long_name="daily mean surface heat flux anomaly "
+                                         "(latent + sensible), positive downward",
+                source="ERA5 E5/sf/fc/1D codes 147 (slhf) + 146 (sshf), daily totals / 86400 "
+                       "(ERA5T for 2026-09/10); ECMWF sign: positive into the surface",
+                grid="1 deg, 10-80N, 100W-60E (cell centres on x.5), remapcon from N320"),
+    "slhf": dict(units="W m-2", long_name="daily mean surface latent heat flux anomaly, positive downward",
+                 source="ERA5 E5/sf/fc/1D code 147 (slhf), daily totals / 86400 (ERA5T for "
+                        "2026-09/10); ECMWF sign: positive into the surface",
+                 grid="1 deg, 10-80N, 100W-60E (cell centres on x.5), remapcon from N320"),
 }
+DEFAULT_ANOM = ["sst", "z300", "pr"]
 
 
 def out_file(var):
@@ -142,11 +154,15 @@ def finish():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["anom"]:
+    if sys.argv[1:2] == ["anom"]:
+        names = sys.argv[2:] or DEFAULT_ANOM
+        unknown = set(names) - set(VARS)
+        if unknown:
+            raise SystemExit(f"unknown variable(s) {sorted(unknown)}; have {list(VARS)}")
         OUT.mkdir(parents=True, exist_ok=True)
-        for v in VARS:
+        for v in names:
             anom(v)
     elif sys.argv[1:] == ["finish"]:
         finish()
     else:
-        raise SystemExit("usage: daily_anom.py anom|finish")
+        raise SystemExit("usage: daily_anom.py anom [var ...] | finish")

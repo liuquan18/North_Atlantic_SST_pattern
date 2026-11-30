@@ -71,7 +71,6 @@ ZSTEP = (10, 20)
 #: `events` figure the 66 days of three summers are ~1.5x stronger and (d) gets +-1.5
 PR_VMAX = (1.0, 1.0)
 PR_VMAX_EVENTS = (1.0, 1.5)
-PR_FILE_DAILY = dan.DATA_DIR / "era5_pr_daily_anom_1deg.nc"
 
 
 def in_view(x):
@@ -98,24 +97,27 @@ def heatwave_days(fraction=hw.BOX_FRACTION, years=None):
     return f.time[keep].to_index()
 
 
+def daily_file(var):
+    return dan.DATA_DIR / ("era5_sst_daily_anom_na025.nc" if var == "sst"
+                           else f"era5_{var}_daily_anom_1deg.nc")
+
+
 def daily(var, days):
     """The daily anomaly of `var` on `days` (time, lat, lon); errors if a day is missing."""
-    f = dan.DATA_DIR / ("era5_sst_daily_anom_na025.nc" if var == "sst"
-                        else f"era5_{var}_daily_anom_1deg.nc")
-    with xr.open_dataset(f) as ds:
+    with xr.open_dataset(daily_file(var)) as ds:
         return ds[var].sel(time=days).load()
 
 
-def pr_minus_jja_mean(days):
-    """Daily precipitation anomaly on `days` minus the JJA mean of the daily anomalies of
+def minus_jja_mean(var, days):
+    """Daily anomaly of `var` on `days` minus the JJA mean of the daily anomalies of
     each day's own summer (all 92 JJA days of that year, heatwave or not)."""
     years = sorted(set(days.year))
-    with xr.open_dataset(PR_FILE_DAILY) as ds:
-        pr = ds.pr
-        t = pr.time
-        jja = (pr.sel(time=t.dt.month.isin(JJA) & t.dt.year.isin(years))
+    with xr.open_dataset(daily_file(var)) as ds:
+        x = ds[var]
+        t = x.time
+        jja = (x.sel(time=t.dt.month.isin(JJA) & t.dt.year.isin(years))
                .groupby("time.year").mean("time").load())
-        d = pr.sel(time=days).load()
+        d = x.sel(time=days).load()
     return d - jja.sel(year=d.time.dt.year).drop_vars("year")
 
 
@@ -135,7 +137,7 @@ def right_column(days, pr_seasonal=False):
     sst = daily("sst", days)
     sst = p2.remove_spatial_mean(sst.where(~p2.excluded_mask(sst))).mean("time")
     z = fig25.minus_box_mean(daily("z300", days)).mean("time")
-    pr = (pr_minus_jja_mean(days) if pr_seasonal else daily("pr", days)).mean("time")
+    pr = (minus_jja_mean("pr", days) if pr_seasonal else daily("pr", days)).mean("time")
     return sst, z, pr
 
 
