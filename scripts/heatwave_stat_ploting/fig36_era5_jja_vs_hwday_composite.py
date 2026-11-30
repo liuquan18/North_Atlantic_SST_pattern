@@ -27,8 +27,15 @@ Optional arguments, in any order:
   events  the right column only from the heatwave days of the left column's
           summers (EVENTS: 1947, 2003, 2026), so both columns cover the same
           summers and differ only in JJA mean vs heatwave days; suffix `_events`
+  prseas  check version of (d): from each heatwave day's precipitation anomaly
+          the JJA mean of the daily anomalies of its own summer is removed
+          (box mean still kept), so (d) is the heatwave-day departure from the
+          summer the day falls in, without that summer's interannual/trend
+          signal. The subtracted part is day-weighted (in `events`, 2026 has 43
+          of the 66 days), so it is not panel (c), which weights the summers
+          equally and is left unchanged; suffix `_prseas`
 
-Output: figures/regression_composite/fig36_era5_jja_vs_hwday_composite[_frac<NN>][_events].png
+Output: figures/regression_composite/fig36_era5_jja_vs_hwday_composite[_frac<NN>][_events][_prseas].png
 """
 import importlib
 import sys
@@ -64,6 +71,7 @@ ZSTEP = (10, 20)
 #: `events` figure the 66 days of three summers are ~1.5x stronger and (d) gets +-1.5
 PR_VMAX = (1.0, 1.0)
 PR_VMAX_EVENTS = (1.0, 1.5)
+PR_FILE_DAILY = dan.DATA_DIR / "era5_pr_daily_anom_1deg.nc"
 
 
 def in_view(x):
@@ -71,9 +79,10 @@ def in_view(x):
     return x.sel(lon=slice(lon0 - 5, lon1 + 5), lat=slice(lat0 - 5, lat1 + 5))
 
 
-def out_file(fraction, years=None):
+def out_file(fraction, years=None, pr_seasonal=False):
     tag = "" if np.isclose(fraction, hw.BOX_FRACTION) else f"_frac{round(100 * fraction)}"
     tag += "_events" if years else ""
+    tag += "_prseas" if pr_seasonal else ""
     return OUT_DIR / f"fig36_era5_jja_vs_hwday_composite{tag}.png"
 
 
@@ -97,6 +106,19 @@ def daily(var, days):
         return ds[var].sel(time=days).load()
 
 
+def pr_minus_jja_mean(days):
+    """Daily precipitation anomaly on `days` minus the JJA mean of the daily anomalies of
+    each day's own summer (all 92 JJA days of that year, heatwave or not)."""
+    years = sorted(set(days.year))
+    with xr.open_dataset(PR_FILE_DAILY) as ds:
+        pr = ds.pr
+        t = pr.time
+        jja = (pr.sel(time=t.dt.month.isin(JJA) & t.dt.year.isin(years))
+               .groupby("time.year").mean("time").load())
+        d = pr.sel(time=days).load()
+    return d - jja.sel(year=d.time.dt.year).drop_vars("year")
+
+
 def left_column():
     """JJA-mean composites of EVENTS: SST pattern, Z300 (both box mean removed), precipitation."""
     sst = fig25.sst_pattern("ERA5", None, EVENTS).mean("year")
@@ -107,12 +129,13 @@ def left_column():
     return sst, z, pr
 
 
-def right_column(days):
-    """Heatwave-day composites: SST pattern and Z300 with each day's box mean removed, precipitation."""
+def right_column(days, pr_seasonal=False):
+    """Heatwave-day composites: SST pattern and Z300 with each day's box mean removed,
+    precipitation (box mean kept; with `pr_seasonal`, its own summer's JJA mean removed)."""
     sst = daily("sst", days)
     sst = p2.remove_spatial_mean(sst.where(~p2.excluded_mask(sst))).mean("time")
     z = fig25.minus_box_mean(daily("z300", days)).mean("time")
-    pr = daily("pr", days).mean("time")
+    pr = (pr_minus_jja_mean(days) if pr_seasonal else daily("pr", days)).mean("time")
     return sst, z, pr
 
 
@@ -133,7 +156,8 @@ def contours(ax, z, step):
     ax.clabel(cs, fmt="%g", fontsize=5.5, inline_spacing=1, zorder=5.5)
 
 
-def figure(left, right, days, ref, fraction=hw.BOX_FRACTION, out=OUT, years=None):
+def figure(left, right, days, ref, fraction=hw.BOX_FRACTION, out=OUT, years=None,
+           pr_seasonal=False):
     vz.use_style()
     n_days, n_years = len(days), len(np.unique(days.year))
     if years:
@@ -164,7 +188,12 @@ def figure(left, right, days, ref, fraction=hw.BOX_FRACTION, out=OUT, years=None
         "(b), negative dashed, zero omitted. Green boxes in (a): MED, NAL and EUR of Fig. 25. "
         "r: centred pattern correlation of the SST pattern with ERA5 JJA "
         f"{p2.REF_YEAR} (1° grid); both composites include 2026. (c, d) Precipitation anomaly "
-        "(ERA5 forecast precipitation; green wetter), box mean kept. Before September 2007 ERA5 "
+        "(ERA5 forecast precipitation; green wetter), box mean kept"
+        + (". In (d) each day's anomaly has, in addition, the JJA mean of the daily anomalies of "
+           "its own summer removed, so (d) is the departure of the heatwave days from the summers "
+           "they fall in; (c) is unchanged (summers weighted equally, whereas the part removed "
+           "from (d) is weighted by heatwave days)" if pr_seasonal else "")
+        + ". Before September 2007 ERA5 "
         "SST is monthly HadISST2 interpolated to days (OSTIA after), so most of the heatwave-day "
         "SST signal is not day-to-day SST variability but the anomaly of the months the days "
         "fall in. Each panel has its own colour scale" + ("." if years else "; (c) and (d) share one."))
@@ -184,7 +213,8 @@ def figure(left, right, days, ref, fraction=hw.BOX_FRACTION, out=OUT, years=None
 
     titles = [[f"(a) JJA mean, {', '.join(map(str, EVENTS))}",
                f"(b) heatwave days, {period}"],
-              ["(c) JJA mean precipitation", "(d) precipitation on heatwave days"]]
+              ["(c) JJA mean precipitation",
+               "(d) precipitation on heatwave days" + (", minus JJA mean" if pr_seasonal else "")]]
     tags = [f"n = {len(EVENTS)} summers", f"n = {n_days} days, {n_years} summers"]
     pr_cmap = plt.get_cmap("BrBG")
     for c, (col, rr) in enumerate(zip((left, right), r)):
@@ -203,7 +233,8 @@ def figure(left, right, days, ref, fraction=hw.BOX_FRACTION, out=OUT, years=None
                 lv = np.linspace(-vmax, vmax, 21)
                 im = vz.draw_map(ax, pr, lv, pr_cmap, land=False, labels_bottom=True,
                                  labels_left=c == 0)
-                label = "precipitation anomaly (mm day⁻¹)"
+                label = ("precipitation anomaly (mm day⁻¹)" if c == 0 or not pr_seasonal
+                         else "precipitation anomaly minus its JJA mean (mm day⁻¹)")
             vz.panel_tag(ax, tags[c], loc="lower left")
             if c == 0 and row == 0:
                 for name, b in fig25.MARKED_BOXES.items():
@@ -240,18 +271,19 @@ def figure(left, right, days, ref, fraction=hw.BOX_FRACTION, out=OUT, years=None
     print(f"wrote {out}  r(JJA) = {r[0]:+.2f}  r(hw days) = {r[1]:+.2f}")
 
 
-def main(fraction=hw.BOX_FRACTION, years=None):
+def main(fraction=hw.BOX_FRACTION, years=None, pr_seasonal=False):
     days = heatwave_days(fraction, years)
     per_year = days.year.value_counts().sort_index()
     print(f"area fraction >= {fraction:.0%}: {len(days)} JJA heatwave days in {len(per_year)} "
           "summers; most: "
           + ", ".join(f"{y}: {n}" for y, n in per_year.sort_values(ascending=False).head(8).items()))
     ref = fig25.sst_pattern("ERA5", None, [p2.REF_YEAR]).squeeze("year")
-    figure(left_column(), right_column(days), days, ref, fraction, out_file(fraction, years),
-           years)
+    figure(left_column(), right_column(days, pr_seasonal), days, ref, fraction,
+           out_file(fraction, years, pr_seasonal), years, pr_seasonal)
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
     nums = [float(a) / 100 for a in args if a.replace(".", "", 1).isdigit()]
-    main(nums[0] if nums else hw.BOX_FRACTION, EVENTS if "events" in args else None)
+    main(nums[0] if nums else hw.BOX_FRACTION, EVENTS if "events" in args else None,
+         "prseas" in args)
