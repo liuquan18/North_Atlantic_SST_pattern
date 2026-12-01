@@ -30,7 +30,8 @@ The algorithm is in `src/heatwave.py` (tests: `test/test_heatwave.py`).
 | `04_mpige_tmax.sh` | MPI-GE (MPI-ESM1-2-LR) CMIP6 `day/tasmax`, 50 members, historical + ssp245, 1850–2100, native grid |
 | `08_mpi_er_tmax.sh` | MPI-ESM1.2-ER daily `t2max` (ECHAM `g3bid` stream, code 201) recalled from the tape archive (`atlas`), r2 and r3 (ER3, ER5), hist + ssp585, 1950–2099 → 0.25° |
 | `05_heatwave_metrics.py` | heatwave detection → `data/heatwave/<ds>_heatwave_<eu025\|native>.nc`; takes dataset keys as arguments (default: all) |
-| `09_heatwave_boxmean.py [key]` | daily **regional** heatwave days over `MEAN_BOX` (35–60°N, 10°W–30°E): share of its land area inside a grid-point heatwave (`frac`), `hw_day` = `frac` ≥ `hw.BOX_FRACTION` (20%), area-mean Tmax anomaly, May–Sep → `data/heatwave_boxmean/<ds>_heatwave_boxmean.nc`; events checked against 05's `hwd`. ERA5 only so far; needs 01's daily Tmax on scratch |
+| `09_heatwave_boxmean.py [key]` | daily **regional** heatwave days over `MEAN_BOX` (35–60°N, 10°W–30°E): share of its land area inside a grid-point heatwave (`frac`), `hw_day` = `frac` ≥ `hw.BOX_FRACTION` (20%), area-mean Tmax anomaly, May–Sep → `data/heatwave_boxmean/<ds>_heatwave_boxmean.nc`; events checked against 05's `hwd`. ERA5 only so far; needs 01's daily Tmax on scratch; any dataset key now: member datasets (EERIE r1–r3, MPI-GE r1–50 on the native T63 grid) get a `member` dimension; the models use every complete season of their Tmax (EERIE r2/r3 back to 1975), the hwd cross-check where the metrics file has the season |
+| `10_heatwave_boxmean_models.sh <key…>` | runs `09` for several datasets in parallel on one compute node, e.g. `EERIE EERIE-ctrl MPI-GE ICON-sap-ctrl ICON-EPOC-hist ICON-EPOC-ctrl` for fig 46 |
 | `run_heatwave.sh` | submits 01–04, then 05 once they finish |
 
 01–04 are SLURM jobs, independent and idempotent. They write daily Tmax for

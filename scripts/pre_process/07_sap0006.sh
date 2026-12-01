@@ -25,6 +25,9 @@
 # control runs. The Tmax is the maximum of 8 three-hourly instantaneous
 # values (03..24 UTC) -- slightly below a true daily maximum, but the
 # heatwave definition works on anomalies against the run's own percentiles.
+#
+# SAP_TMAX_ONLY=1: only the daily Tmax (extraction + Europe grid), e.g. after a
+# scratch purge; the SST products in data/sst_anomaly/ are left untouched.
 
 set -euo pipefail
 SCRIPTS=${NA2026_SCRIPTS:-/work/mh0033/m300883/North_Atlantic_SST_pattern/scripts}
@@ -44,6 +47,10 @@ YEARS=$(seq "$FIRST_YEAR" "$LAST_YEAR")
 [ -s "${WORK}/hp256_centres.nc" ] || cdo -s -f nc -remapnn,hp256_nested \
     -expr,'clon=clon(const);clat=clat(const)' -const,1,r3600x1800 "${WORK}/hp256_centres.nc"
 
+if [ "${SAP_TMAX_ONLY:-0}" = 1 ]; then
+echo "=== extracting from zarr: Apr-Oct Tmax only, ${FIRST_YEAR}-${LAST_YEAR} ==="
+parallel -j ${SAP_JOBS:-24} $BASEPY "$EXTRACT" tmax "$WORK" {} ::: $YEARS 2>&1 | grep -v -i warn || true
+else
 echo "=== extracting from zarr: JJA SST and Apr-Oct Tmax, ${FIRST_YEAR}-${LAST_YEAR} ==="
 parallel -j ${SAP_JOBS:-24} $BASEPY "$EXTRACT" {1} "$WORK" {2} ::: sst tmax ::: $YEARS 2>&1 \
     | grep -v -i warn
@@ -60,6 +67,7 @@ WGT=${WORK}/wgt_hp256_to_na025_${NA025_ID}.nc
 [ -s "$WGT" ] || cdo -s --force gencon,"$GRID_NA025" "${WORK}/sap0006_anom_jja.nc" "$WGT"
 cdo -s -O -remap,"$GRID_NA025","$WGT" "${WORK}/sap0006_anom_jja.nc" "${OUT_BASE}/sap0006_jja_anom_na025.nc"
 echo "  JJA seasons: $(cdo -s showyear "${OUT_BASE}/sap0006_jja_anom_na025.nc" | wc -w)"
+fi
 
 echo "=== Tmax onto the Europe grid ==="
 one_year() {

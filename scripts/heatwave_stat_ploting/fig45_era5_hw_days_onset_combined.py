@@ -48,14 +48,15 @@ def caption(n_days, n_years, n_on, n_on_years, sst_vmax, zstep, pr_vmax):
         "grid point). All fields are daily anomalies against the smoothed 1991–2020 calendar-day "
         "climatology minus the June–August mean of those anomalies of their own summer "
         "(unfiltered), so each summer's interannual and trend signal is gone. Top (a–c): mean over "
-        f"the {n_days} heatwave days ({n_years} summers; each day counts once). (a) SST shading "
+        f"days {hw.ONSET_MAP_LAGS[0]:+d} to {hw.ONSET_MAP_LAGS[1]:+d} around the {n_on} heatwave "
+        "onsets of the bottom row (each onset weighted equally). (a) SST shading "
         f"(±{sst_vmax:g} °C, saturating at coastal hot spots), 300 hPa geopotential height contours "
         f"every {zstep:g} gpm, negative dashed, zero omitted; (b) surface latent plus sensible heat "
         "flux, ECMWF sign, positive downward (red: the ocean gains heat or loses less); (c) "
         f"precipitation (ERA5 forecast precipitation; ±{pr_vmax:g} mm day⁻¹, saturating over "
         f"Europe). Green boxes: (a) NAL ({p2.DIPOLE_BOXES['nal']['detail']}) and EUR "
-        f"({p2.Z300_BOXES['eur']['detail']}); (b) the heat flux box {fig37.HF_BOX['detail']}; (c) "
-        f"the precipitation box {fig37.PR_BOX['detail']}. Bottom (d–f): box means over the green "
+        f"({p2.Z300_BOXES['eur']['detail']}); (b) the heat flux box {p2.HF_BOX['detail']}; (c) "
+        f"the precipitation box {p2.PR_BOX['detail']}. Bottom (d–f): box means over the green "
         f"boxes above, composited on the {n_on} heatwave onsets of June–August ({n_on_years} "
         "summers; onset: the first day of a run of heatwave days, runs found over May–September), "
         "days −10 to +10 (red dashed: onset). (d) SST over NAL (sea cells, left axis), Z300 over "
@@ -65,18 +66,12 @@ def caption(n_days, n_years, n_on, n_on_years, sst_vmax, zstep, pr_vmax):
         "ERA5 SST is monthly HadISST2 interpolated to days.")
 
 
-def main(fraction=hw.BOX_FRACTION):
-    days = fig36.heatwave_days(fraction, None)
-    maps, z = fig42.composites(days)
-    sst_vmax, zstep = fig42.data_scales(maps["sst"], z)
-    pr_vmax = fig42.pr_range(maps["pr"], fig42.PANELS["pr"][3])
-    on = fig44.onsets()
-    win = fig44.windows(fig44.series(), on)
-    print(f"{len(days)} heatwave days, {len(on)} onsets")
-
+def draw_page(maps, z, n_days, sst_vmax, zstep, win, on, text, head, out, zlabel="Z300",
+              tag=None):
+    """The page: maps (fig42.draw_maps) on top, lines (fig44.draw_lines, with the Z300 over
+    NAL curve) below at LINE_RATIO times the map height, caption `text` (already wrapped).
+    Shared with fig 46 (models: z None and zlabel None without Z300, zlabel Z250 for MPI-GE)."""
     vz.use_style()
-    text = textwrap.fill(caption(len(days), days.year.nunique(), len(on), on.year.nunique(),
-                                 sst_vmax, zstep, pr_vmax), fig22.CAPTION_WIDTH)
     caption_in = fig22.CAPTION_HEAD_IN + fig22.LINE_IN * (text.count("\n") + 1)
     width = fig18.FIG_SIZE[0]
     # top row: maps sized from the panel width (fixed map aspect), as fig 42
@@ -92,23 +87,38 @@ def main(fraction=hw.BOX_FRACTION):
     top = 1 - head_in / height
     gs_map = fig.add_gridspec(1, 3, left=m_left, right=m_right, top=top,
                               bottom=top - map_in / height, wspace=m_wspace)
-    fig42.draw_maps(fig, [gs_map[0, c] for c in range(3)], maps, z, len(days), sst_vmax, zstep,
-                    height, letters="abc")
+    fig42.draw_maps(fig, [gs_map[0, c] for c in range(3)], maps, z, n_days, sst_vmax, zstep,
+                    height, letters="abc", zlabel=zlabel, tag=tag)
     gs_line = fig.add_gridspec(1, 3, left=0.07, right=0.97, top=(bottom_in + line_in) / height,
                                bottom=bottom_in / height, wspace=0.85)
     axes = [fig.add_subplot(gs_line[0, c]) for c in range(3)]
-    fig44.draw_lines(axes, win, on, True, znal=True, letters="def")
+    fig44.draw_lines(axes, win, on, True, znal=True, letters="def", zlabel=zlabel)
 
-    head = (f"ERA5 regional heatwaves {fig36.YEARS[0]}–{fig36.YEARS[1]}: heatwave-day maps and the "
-            "evolution around onset")
     fig.text(0.012, (caption_in - 0.04) / height, head, ha="left", va="top",
              fontsize=fig18.FS, fontweight="bold", color=vz.INK)
     fig.text(0.012, (caption_in - fig22.CAPTION_HEAD_IN) / height, text, ha="left", va="top",
              fontsize=fig18.FS, color=vz.INK, linespacing=1.45)
     fig36.OUT_DIR.mkdir(parents=True, exist_ok=True)
-    fig.savefig(OUT, dpi=300, facecolor="white")
-    fig.savefig(OUT.with_suffix(".pdf"), facecolor="white")
-    print(f"wrote {OUT}")
+    fig.savefig(out, dpi=300, facecolor="white")
+    fig.savefig(out.with_suffix(".pdf"), facecolor="white")
+    plt.close(fig)
+    print(f"wrote {out}")
+
+
+def main(fraction=hw.BOX_FRACTION):
+    on = fig44.onsets()
+    days = hw.onset_window_days(on)                    # maps: days -2..+2 around each onset
+    maps, z = fig42.composites(days)
+    sst_vmax, zstep = fig42.data_scales(maps["sst"], z)
+    pr_vmax = fig42.pr_range(maps["pr"], fig42.PANELS["pr"][3])
+    win = fig44.windows(fig44.series(), on)
+    print(f"{len(days)} heatwave days, {len(on)} onsets")
+    text = textwrap.fill(caption(len(days), days.year.nunique(), len(on), on.year.nunique(),
+                                 sst_vmax, zstep, pr_vmax), fig22.CAPTION_WIDTH)
+    head = (f"ERA5 regional heatwaves {fig36.YEARS[0]}–{fig36.YEARS[1]}: maps and evolution "
+            "around heatwave onset")
+    draw_page(maps, z, len(days), sst_vmax, zstep, win, on, text, head, OUT,
+              tag=f"n = {len(on)} onsets, days {hw.ONSET_MAP_LAGS[0]:+d}…{hw.ONSET_MAP_LAGS[1]:+d}")
 
 
 if __name__ == "__main__":

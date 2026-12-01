@@ -41,6 +41,12 @@ PROJECT_ROOT = Path("/work/mh0033/m300883/North_Atlantic_SST_pattern")
 DATA_DIR = PROJECT_ROOT / "data" / "heatwave"
 
 REF_PERIOD = (1991, 2020)
+#: Control runs (constant forcing): for the regional heatwave days of the model
+#: composites (european_heatwave/09_heatwave_boxmean.py, figs 46-47) the climatology and
+#: threshold are taken over ALL their model years, not REF_PERIOD -- a stationary
+#: run has no reason to single out 30 nominal years (user choice, 2026-12-01). The
+#: grid-point metrics of 05 (data/heatwave/*_heatwave_eu025.nc) still use REF_PERIOD.
+CONTROL_RUNS = {"EERIE-ctrl", "ICON-sap-ctrl", "ICON-EPOC-ctrl"}
 PERCENTILE = 90.0
 HALF_WINDOW = 7          # 15-day centred window
 MIN_DURATION = 3         # days
@@ -191,6 +197,35 @@ def heatwave_days(anom: np.ndarray, thr: np.ndarray, doy: np.ndarray,
     out = np.zeros(anom.shape, dtype=bool)
     out[win] = run_length(anom[win] > thr[win]) >= min_duration   # NaN compares False
     return out
+
+
+#: days relative to heatwave onset averaged for the composite maps of figs 42 (`onset`),
+#: 45 and 46: the maps show the onset itself, the same events as the onset lines
+ONSET_MAP_LAGS = (-2, 2)
+
+
+def onsets(frac: pd.Series, fraction: float = BOX_FRACTION, months=(6, 7, 8)) -> pd.DatetimeIndex:
+    """
+    Onsets of the regional heatwaves in a daily box-fraction series (May-Sep of each
+    year, NaN days dropped): the first day of every run of days with frac >= fraction,
+    kept when it falls in `months`. A run is never carried across the gap between two
+    seasons, so a heatwave already under way on 1 May counts as starting then (and,
+    being in May, is dropped) rather than on 1 June.
+    """
+    f = frac.dropna()
+    above = f >= fraction
+    gap = f.index.to_series().diff().dt.days.ne(1).values      # new season: no carry-over
+    start = above & (~above.shift(1, fill_value=False) | gap)
+    t = f.index[start.values]
+    return t[t.month.isin(months)]
+
+
+def onset_window_days(on: pd.DatetimeIndex, lags=ONSET_MAP_LAGS) -> pd.DatetimeIndex:
+    """Every day onset + lag, lag in lags[0]..lags[1], for every onset (a day in the
+    windows of two onsets is listed twice: each onset weighs the same)."""
+    off = pd.to_timedelta(np.arange(lags[0], lags[1] + 1), "D")
+    return pd.DatetimeIndex(np.concatenate([np.asarray(t + off) for t in on])) if len(on) else \
+        pd.DatetimeIndex([])
 
 
 def area_fraction(flags: np.ndarray, weights: np.ndarray) -> np.ndarray:

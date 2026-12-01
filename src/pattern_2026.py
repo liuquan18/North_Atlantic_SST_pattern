@@ -450,6 +450,14 @@ Z300_BOXES = {
                 lon=(-10.0, 20.0), lat=(35.0, 55.0)),
     "nal": DIPOLE_BOXES["nal"],
 }
+#: North Atlantic boxes of the heatwave-day and onset composites (figs 42, 44-48 and the model
+#: reduction, pre_process/model_hw_composite.py), the latitudes of NAL and EUR (35-55N):
+#: HF_BOX surface heat flux, over the extra ocean heat loss of the heatwave days (fig 42 b);
+#: PR_BOX precipitation, east of it up to 0 deg, under the trough upstream of the European
+#: high. Until 2026-12-01 both were 30-50N (HF 50-20W, PR 40-10W); figs 37-41 keep that
+#: old precipitation box as fig37.PR_BOX.
+PR_BOX = dict(label="North Atlantic", detail="35–55°N, 30°W–0°", lon=(-30.0, 0.0), lat=(35.0, 55.0))
+HF_BOX = dict(label="heat flux box", detail="35–55°N, 50–20°W", lon=(-50.0, -20.0), lat=(35.0, 55.0))
 
 
 def dipole_file() -> Path:

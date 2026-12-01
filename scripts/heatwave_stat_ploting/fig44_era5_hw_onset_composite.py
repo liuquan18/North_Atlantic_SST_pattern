@@ -2,9 +2,9 @@
 Figure 44 -- composites on the onset of the regional heatwaves, lag -10 .. +10
 days: (a) SST over NAL (p2.DIPOLE_BOXES["nal"], 35-55N, 50-20W) and Z300 over
 EUR (p2.Z300_BOXES["eur"], 35-55N, 10W-20E), the boxes of fig 25 (twin y axes);
-(b) surface latent + sensible heat flux over the heat flux box (fig37.HF_BOX,
-30-50N, 50-20W) and (c) precipitation over the precipitation box (fig37.PR_BOX,
-30-50N, 40-10W); the boxes are marked in fig 42.
+(b) surface latent + sensible heat flux over the heat flux box (p2.HF_BOX,
+35-55N, 50-20W) and (c) precipitation over the precipitation box (p2.PR_BOX,
+35-55N, 30W-0); the boxes are marked in fig 42.
 
 Heatwave events: runs of consecutive days on which at least hw.BOX_FRACTION
 (20%) of the land of hw.MEAN_BOX (35-60N, 10W-30E) is inside a grid-point
@@ -59,8 +59,8 @@ LAGS = np.arange(-10, 11)
 N_BOOT = 1000
 #: (key, panel title, unit)
 #: (key, panel title, unit, box)
-VARS = [("thf", "latent + sensible heat flux", "W m⁻²", fig37.HF_BOX),
-        ("pr", "precipitation", "mm day⁻¹", fig37.PR_BOX)]
+VARS = [("thf", "latent + sensible heat flux", "W m⁻²", p2.HF_BOX),
+        ("pr", "precipitation", "mm day⁻¹", p2.PR_BOX)]
 YEAR_COLORS = {1947: "#2a78d6", 2003: "#1baf7a", 2026: "#eb6834"}
 #: panel (a): (key, box, label, unit, colour); SST on the left axis, Z300 on the right
 CIRC = [("sst", p2.DIPOLE_BOXES["nal"], "SST, NAL", "°C", "#2a78d6"),
@@ -73,11 +73,13 @@ def onsets(fraction=hw.BOX_FRACTION, years=None) -> pd.DatetimeIndex:
     """First days of the runs of frac >= fraction over May-Sep, kept if in JJA."""
     with xr.open_dataset(fig36.HW_FILE) as ds:
         f = ds.frac.to_series()
-    above = f >= fraction
-    gap = f.index.to_series().diff().dt.days.ne(1).values      # new season: no carry-over
-    start = above & (~above.shift(1, fill_value=False) | gap)
-    t = f.index[start.values]
-    t = t[t.month.isin(fig36.JJA)]
+    return onsets_from(f, fraction, years)
+
+
+def onsets_from(f: pd.Series, fraction=hw.BOX_FRACTION, years=None) -> pd.DatetimeIndex:
+    """Onsets in a daily box-fraction series `f` (May-Sep of each year; also the
+    model members of fig 46)."""
+    t = hw.onsets(f, fraction, fig36.JJA)                       # src/heatwave.py
     return t[t.year.isin(list(years))] if years else t
 
 
@@ -116,14 +118,16 @@ def bootstrap(w: np.ndarray, rng) -> np.ndarray:
     return np.nanpercentile(np.nanmean(w[idx], axis=1), [5, 95], axis=0)
 
 
-def circulation_panel(ax, win, rng, fs, znal=False, letter="a"):
+def circulation_panel(ax, win, rng, fs, znal=False, letter="a", zlabel="Z300"):
     """(a): SST (NAL, left axis) and Z300 (EUR, right axis) composites with their bands;
-    with `znal` also Z300 over NAL on the right axis."""
+    with `znal` also Z300 over NAL on the right axis. `zlabel` names the height (Z250
+    for MPI-GE in fig 46); zlabel None: no height curves (models without them)."""
     twin = ax.twinx()
     curves = [(ax, var, label, color) for (var, _, label, _, color) in CIRC[:1]]
-    curves += [(twin, CIRC[1][0], CIRC[1][2], CIRC[1][4])]
-    if znal:
-        curves.append((twin, Z_NAL[0], Z_NAL[3], Z_NAL[4]))
+    if zlabel:
+        curves += [(twin, CIRC[1][0], CIRC[1][2].replace("Z300", zlabel), CIRC[1][4])]
+        if znal:
+            curves.append((twin, Z_NAL[0], Z_NAL[3].replace("Z300", zlabel), Z_NAL[4]))
     lim = {}
     for a, var, label, color in curves:
         w = win[var]
@@ -136,8 +140,10 @@ def circulation_panel(ax, win, rng, fs, znal=False, letter="a"):
     for a, m in lim.items():
         a.set_ylim(-1.08 * m, 1.08 * m)
     ax.set_ylabel(f"{CIRC[0][2]} ({CIRC[0][3]})", fontsize=fs, color=CIRC[0][4])
-    if znal:
-        twin.set_ylabel("Z300 (gpm)", fontsize=fs, color=vz.INK_SOFT)
+    if not zlabel:
+        twin.set_visible(False)
+    elif znal:
+        twin.set_ylabel(f"{zlabel} (gpm)", fontsize=fs, color=vz.INK_SOFT)
         # labels in the colour of their curve, no line samples
         handles = [plt.Line2D([], [], color="none") for _ in curves]
         leg = ax.legend(handles, [lab for _, _, lab, _ in curves], loc="lower left",
@@ -145,24 +151,27 @@ def circulation_panel(ax, win, rng, fs, znal=False, letter="a"):
         for t, (*_, c) in zip(leg.get_texts(), curves):
             t.set_color(c)
     else:
-        twin.set_ylabel(f"{CIRC[1][2]} ({CIRC[1][3]})", fontsize=fs, color=CIRC[1][4])
+        twin.set_ylabel(f"{CIRC[1][2].replace('Z300', zlabel)} ({CIRC[1][3]})", fontsize=fs,
+                        color=CIRC[1][4])
     ax.axhline(0, color=vz.INK_SOFT, lw=0.6, zorder=0.5)
     ax.axvline(0, color=fig37.HW_RED, lw=0.9, ls="--", zorder=0.5)
     ax.set_xlim(LAGS[0], LAGS[-1])
     ax.set_xticks(np.arange(LAGS[0], LAGS[-1] + 1, 4))
     ax.set_xlabel("Days from heatwave onset", fontsize=fs)
-    ax.set_title(f"({letter}) " + ("SST NAL; Z300 EUR, NAL" if znal else "SST over NAL, Z300 over EUR"),
+    title = ("SST over NAL" if not zlabel else
+             f"SST NAL; {zlabel} EUR, NAL" if znal else f"SST over NAL, {zlabel} over EUR")
+    ax.set_title(f"({letter}) " + title,
                  loc="left",
                  fontsize=fs + 0.5, color=vz.INK, pad=3)
     return twin
 
 
-def draw_lines(axes, win, on, all_years, znal=False, letters="abc"):
+def draw_lines(axes, win, on, all_years, znal=False, letters="abc", zlabel="Z300"):
     """The three line panels into `axes` (bootstrap seeded here, so the bands do not depend on
     the caller); shared with fig 45."""
     fs = fig18.FS
     rng = np.random.default_rng(0)
-    twin = circulation_panel(axes[0], win, rng, fs, znal, letters[0])
+    twin = circulation_panel(axes[0], win, rng, fs, znal, letters[0], zlabel)
     for i, (ax, (var, title, unit, _)) in enumerate(zip(axes[1:], VARS), start=1):
         w = win[var]
         if not all_years:
@@ -221,10 +230,10 @@ def figure(win, on, all_years, out, znal=False):
            "axis)" if znal else "")
         + "; before September 2007 ERA5 "
         "SST is monthly HadISST2 interpolated to days. (b) Surface latent plus sensible heat flux "
-        f"over the heat flux box {fig37.HF_BOX['detail']}, ECMWF sign, "
+        f"over the heat flux box {p2.HF_BOX['detail']}, ECMWF sign, "
         "positive downward: above zero an anomalous heat gain of the ocean (or less loss), below "
         f"zero an anomalous loss. (c) Precipitation (ERA5 forecast precipitation) over the precipitation "
-        f"box {fig37.PR_BOX['detail']} of Figs. 38–41. The boxes are marked in Fig. 42. Thick line: mean over the events; shading: 5–95% range of {N_BOOT} bootstrap "
+        f"box {p2.PR_BOX['detail']}. The boxes are marked in Fig. 42. Thick line: mean over the events; shading: 5–95% range of {N_BOOT} bootstrap "
         "resamples of the events"
         + ("" if all_years else "; thin lines in (b, c): the single events, coloured by summer")
         + ". Windows of events of the same summer overlap.")

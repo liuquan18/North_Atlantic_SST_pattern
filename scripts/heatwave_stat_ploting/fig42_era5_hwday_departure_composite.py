@@ -34,7 +34,11 @@ SST colour range and the Z300 contour interval are then set from the data
 (SST: ~90th percentile of |SST| over the map, as SST_VMAX was for the events;
 Z300: about five lines on the high), since the many-summer mean is weaker.
 
-Output: figures/regression_composite/fig42_era5_hwday_departure_composite[_all].png
+Argument `onset`: the maps averaged over days hw.ONSET_MAP_LAGS (-2..+2) around the heatwave
+onsets of fig 44 (each onset weighted equally) instead of over the heatwave days; suffix
+`_onset` (`_all_onset` with `all`). These are the maps of figs 45/46.
+
+Output: figures/regression_composite/fig42_era5_hwday_departure_composite[_all][_onset].png
 """
 import importlib
 import sys
@@ -64,9 +68,9 @@ ZSTEP = 20
 SST_VMAX = 0.3
 FLUX_UNIT = "W m⁻², downward"
 #: boxes outlined per panel (green, as fig 25, no labels): (a) NAL (SST) and EUR (Z300),
-#: (b) the heat flux box fig37.HF_BOX, (c) the precipitation box fig37.PR_BOX (the boxes of fig 44)
+#: (b) the heat flux box p2.HF_BOX, (c) the precipitation box p2.PR_BOX (the boxes of fig 44)
 BOXES = {"sst": [p2.DIPOLE_BOXES["nal"], p2.Z300_BOXES["eur"]],
-         "thf": [fig37.HF_BOX], "pr": [fig37.PR_BOX]}
+         "thf": [p2.HF_BOX], "pr": [p2.PR_BOX]}
 #: precipitation colour range of (c): the ~90th percentile of |pr| over the map, like SST. The 98th
 #: percentile (fig36.sym_levels) is set by the drying over Europe and left the Atlantic in the
 #: palest shades; Europe now saturates (the colour bar is extended)
@@ -101,7 +105,7 @@ def period_label(all_years):
 
 
 def caption_text(days, fraction, means, all_years=False, sst_vmax=SST_VMAX, zstep=ZSTEP,
-                 pr_vmax=None):
+                 pr_vmax=None, onset=None):
     per = days.year.value_counts()
     if all_years:
         top = ", ".join(f"{y}: {n}" for y, n in per.sort_values(ascending=False).head(5).items())
@@ -110,9 +114,15 @@ def caption_text(days, fraction, means, all_years=False, sst_vmax=SST_VMAX, zste
     else:
         count = (", ".join(f"{y}: {int(per.get(y, 0))}" for y in fig36.EVENTS)
                  + "; each day counts once, so 2026 dominates")
+    lag0, lag1 = hw.ONSET_MAP_LAGS
+    lead = (f"Mean over days {lag0:+d} to {lag1:+d} around the {len(onset)} onsets of the "
+            f"regional heatwaves of JJA {period_label(all_years)} (onset: the first day of a run "
+            "of regional heatwave days, runs found over May–September; each onset weighted "
+            "equally, Fig. 44). Regional heatwave days: " if onset is not None else
+            f"Mean over the {len(days)} regional heatwave days of JJA {period_label(all_years)} "
+            f"({count}), ")
     return (
-        f"Mean over the {len(days)} regional heatwave days of JJA {period_label(all_years)} "
-        f"({count}), days on which at least {fraction:.0%} of "
+        lead + f"days on which at least {fraction:.0%} of "
         f"the land area of {hw.MEAN_BOX_LABEL} (dashed box) is inside a heatwave (≥ 3 days above "
         "the calendar-day 90th percentile of Tmax anomaly, 1991–2020, per grid point), as Fig. 36. "
         "(a–c) ERA5 daily anomalies against the "
@@ -131,8 +141,8 @@ def caption_text(days, fraction, means, all_years=False, sst_vmax=SST_VMAX, zste
         "surface gains heat or loses less). (c) Precipitation (ERA5 forecast precipitation; green "
         f"wetter; colour range ±{pr_vmax:g} mm day⁻¹, saturating over Europe). Green boxes: in (a) NAL "
         f"({p2.DIPOLE_BOXES['nal']['detail']}) and EUR ({p2.Z300_BOXES['eur']['detail']}) of Fig. 25; "
-        f"in (b) the heat flux box {fig37.HF_BOX['detail']}; in (c) the precipitation box "
-        f"{fig37.PR_BOX['detail']} (the boxes of Fig. 44).")
+        f"in (b) the heat flux box {p2.HF_BOX['detail']}; in (c) the precipitation box "
+        f"{p2.PR_BOX['detail']} (the boxes of Fig. 44).")
 
 
 def data_scales(sst, z):
@@ -149,7 +159,8 @@ def pr_range(pr, step):
     return max(step, step * np.round(v / step))
 
 
-def draw_maps(fig, cells, maps, z, n_days, sst_vmax, zstep, height, letters="abc"):
+def draw_maps(fig, cells, maps, z, n_days, sst_vmax, zstep, height, letters="abc", zlabel="Z300",
+              tag=None):
     """The three maps into the gridspec `cells` of `fig` (height in inches, for the colour bars);
     shared with fig 45."""
     fs = fig18.FS - 1
@@ -167,11 +178,14 @@ def draw_maps(fig, cells, maps, z, n_days, sst_vmax, zstep, height, letters="abc
         im = vz.draw_map(ax, field, lv, plt.get_cmap(cmap) if cmap else vz.anomaly_cmap(),
                          land=sst, labels_bottom=True, labels_left=col == 0, lon_step=30)
         if sst:
-            fig36.contours(ax, z, zstep)
+            if z is not None:                      # models without Z300: SST only
+                fig36.contours(ax, z, zstep)
         for b in BOXES[key]:                                          # green, no labels
             vz.draw_box(ax, b, lw=1.2, ls="-", color=fig36.fig25.BOX_COLOR, zorder=6)
         vz.draw_box(ax, hw.MEAN_BOX, lw=0.7, color=vz.INK_SOFT)
-        vz.panel_tag(ax, f"n = {n_days} days", loc="lower left")
+        vz.panel_tag(ax, tag or f"n = {n_days} days", loc="lower left")
+        if key == "sst":                                  # fig 46: Z250 (MPI-GE) or no Z
+            title = f"SST and {zlabel}" if (z is not None and zlabel) else "SST"
         ax.set_title(f"({letters[col]}) {title}", loc="left", fontsize=fig18.FS,
                      color=vz.INK, pad=2)
         ax.apply_aspect()
@@ -184,13 +198,13 @@ def draw_maps(fig, cells, maps, z, n_days, sst_vmax, zstep, height, letters="abc
         cb.set_label(unit, fontsize=fs, color=vz.INK_SOFT, labelpad=1)
 
 
-def figure(maps, z, days, fraction, out=OUT, all_years=False):
+def figure(maps, z, days, fraction, out=OUT, all_years=False, onset=None):
     vz.use_style()
     means = {"sst": box_mean(maps["sst"]), "z300": box_mean(z)}
     sst_vmax, zstep = data_scales(maps["sst"], z) if all_years else (SST_VMAX, ZSTEP)
     pr_vmax = pr_range(maps["pr"], PANELS["pr"][3])
     text = textwrap.fill(caption_text(days, fraction, means, all_years, sst_vmax, zstep,
-                                      pr_vmax),
+                                      pr_vmax, onset),
                          fig22.CAPTION_WIDTH)
     caption_in = fig22.CAPTION_HEAD_IN + fig22.LINE_IN * (text.count("\n") + 1)
 
@@ -208,9 +222,14 @@ def figure(maps, z, days, fraction, out=OUT, all_years=False):
     fig.patch.set_facecolor("white")
     gs = fig.add_gridspec(1, n, left=left, right=right, top=1 - head_in / height,
                           bottom=bottom_in / height, wspace=wspace)
-    draw_maps(fig, [gs[0, c] for c in range(n)], maps, z, len(days), sst_vmax, zstep, height)
+    tag = (f"n = {len(onset)} onsets, days {hw.ONSET_MAP_LAGS[0]:+d}…{hw.ONSET_MAP_LAGS[1]:+d}"
+           if onset is not None else None)
+    draw_maps(fig, [gs[0, c] for c in range(n)], maps, z, len(days), sst_vmax, zstep, height,
+              tag=tag)
 
-    head = f"ERA5 heatwave days of JJA {period_label(all_years)}, departure from their own summer"
+    head = (f"ERA5 around heatwave onset (days {hw.ONSET_MAP_LAGS[0]:+d} to "
+            f"{hw.ONSET_MAP_LAGS[1]:+d}), JJA {period_label(all_years)}" if onset is not None else
+            f"ERA5 heatwave days of JJA {period_label(all_years)}, departure from their own summer")
     fig.text(0.012, (caption_in - 0.04) / height, head, ha="left", va="top",
              fontsize=fig18.FS, fontweight="bold", color=vz.INK)
     fig.text(0.012, (caption_in - fig22.CAPTION_HEAD_IN) / height, text, ha="left",
@@ -223,7 +242,21 @@ def figure(maps, z, days, fraction, out=OUT, all_years=False):
           f"Z300 step {zstep:g}")
 
 
-def main(fraction=hw.BOX_FRACTION, all_years=False):
+def onset_days(all_years):
+    """Onsets (fig 44) and their days hw.ONSET_MAP_LAGS around them, repeats kept."""
+    fig44 = importlib.import_module("fig44_era5_hw_onset_composite")
+    on = fig44.onsets(years=None if all_years else fig36.EVENTS)
+    return on, hw.onset_window_days(on)
+
+
+def main(fraction=hw.BOX_FRACTION, all_years=False, onset=False):
+    if onset:
+        on, days = onset_days(all_years)
+        print(f"{len(on)} onsets, {len(days)} onset-window days")
+        maps, z = composites(days)
+        out = OUT.with_name(OUT.stem + ("_all" if all_years else "") + "_onset.png")
+        figure(maps, z, days, fraction, out, all_years, on)
+        return
     days = fig36.heatwave_days(fraction, None if all_years else fig36.EVENTS)
     per = days.year.value_counts().sort_index()
     print(f"{len(days)} JJA heatwave days in {per.size} summers"
@@ -234,4 +267,4 @@ def main(fraction=hw.BOX_FRACTION, all_years=False):
 
 
 if __name__ == "__main__":
-    main(all_years="all" in sys.argv[1:])
+    main(all_years="all" in sys.argv[1:], onset="onset" in sys.argv[1:])
