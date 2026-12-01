@@ -1,16 +1,18 @@
 """
 Figure 40 -- longitude-time (Hovmoeller) diagram around the first 2026
-heatwave, 15 June - 20 July: precipitation as it is against the synoptic
-(2-10 day) surface latent + sensible heat flux. The 2-10 day signal over the
-North Atlantic box of figs 38/39 propagates eastward and stops near 20-10W, at
-the edge of the heatwave region.
+heatwave, 12 June - 20 July: precipitation and surface latent + sensible heat
+flux, both daily anomalies, unfiltered. Rain bands propagate eastward across
+the North Atlantic and stop near 20-10W, at the edge of the heatwave region.
 
   (a) precipitation, daily anomaly: each day's anomaly minus the June-August
-      mean of the daily anomalies of the same summer (as fig 38, column 2), unfiltered
+      mean of the daily anomalies of the same summer (as fig 38, column 2)
   (b) latent + sensible heat flux (SSHF + SLHF, ECMWF sign: positive downward,
-      red = the surface loses less heat), band-passed to 2-10 days over 1 May -
-      30 Sep of the summer (src/daily_anomaly.synoptic; the band-pass removes the
-      summer mean itself)
+      red = the surface loses less heat), daily anomaly minus the summer's JJA
+      mean as (a)
+
+A third column with the 2-10 day band of the heat flux (src/daily_anomaly.
+synoptic) was shown and dropped (2026-12-01); the band still feeds the
+`overlay` variant.
 
 Wording: "latent + sensible", never "turbulent" -- here that word would read as
 "band-passed". Data key `thf`.
@@ -25,8 +27,9 @@ hw.MEAN_BOX land) are marked in red on the time axis.
 
 Arguments, in any order:
   <YYYY>          the summer (default 2026)
-  MMDD-MMDD       the period (default 0615-0720)
-  overlay         one panel instead: (b) as shading, (a) as contours (every
+  MMDD-MMDD       the period (default 0612-0720)
+  overlay         one panel instead: the 2-10 day band of the heat flux as
+                  shading, (a) as contours (every
                   PR_CONTOUR mm/day, solid wetter, dashed drier, zero omitted),
                   output suffix `_overlay`
 
@@ -60,7 +63,7 @@ LAT_BAND = fig37.PR_BOX["lat"]          # averaged over
 #:  colour-bar label, colour map, colour-range rounding step)
 PANELS = [
     ("pr", "anom", "precipitation, daily anomaly", "precipitation (mm day⁻¹)", "BrBG", 0.5),
-    ("thf", "band", "latent + sensible heat flux, 2–10 day band",
+    ("thf", "anom", "latent + sensible heat flux, daily anomaly",
      "latent + sensible heat flux, downward (W m⁻²)", None, 5.0),
 ]
 
@@ -115,8 +118,7 @@ def figure(data, hw_days, year, period):
         "(a) Precipitation (ERA5 forecast precipitation; green wetter), each day's anomaly minus "
         f"the June–August {year} mean of the daily anomalies, unfiltered. (b) Surface latent plus "
         "sensible heat flux, ECMWF sign, positive downward (red: the surface loses less heat), "
-        "band-passed to 2–10 days (61-weight Lanczos filter, Duchon 1979, over 1 May – 30 "
-        f"September {year}). Red bars on the time axis: the regional heatwave days "
+        f"each day's anomaly minus the June–August {year} mean, unfiltered. Red bars on the time axis: the regional heatwave days "
         f"(≥ {hw.BOX_FRACTION:.0%} of the land of {hw.MEAN_BOX_LABEL} in a heatwave, JJA).")
     text = textwrap.fill(caption, fig22.CAPTION_WIDTH)
     caption_in = fig22.CAPTION_HEAD_IN + fig22.LINE_IN * (text.count("\n") + 1)
@@ -125,8 +127,8 @@ def figure(data, hw_days, year, period):
     height = caption_in + plot_in + 0.95
     fig = plt.figure(figsize=(width, height))
     fig.patch.set_facecolor("white")
-    gs = fig.add_gridspec(1, 2, left=0.1, right=0.985, top=1 - 0.25 / height,
-                          bottom=(caption_in + 0.75) / height, wspace=0.08)
+    gs = fig.add_gridspec(1, len(PANELS), left=0.09, right=0.99, top=1 - 0.25 / height,
+                          bottom=(caption_in + 0.75) / height, wspace=0.07)
     half = pd.Timedelta(hours=12)
     fs = fig18.FS - 0.5
     for c, (var, kind, title, label, cmap, step) in enumerate(PANELS):
@@ -147,18 +149,18 @@ def figure(data, hw_days, year, period):
                        zorder=5, lw=0)
         ax.tick_params(labelsize=fs)
         ax.grid(lw=0.4, alpha=0.4, color="white")
-        ax.set_title(f"({'ab'[c]}) {title}", loc="left", fontsize=fig18.FS + 0.5,
+        ax.set_title(f"({'abc'[c]}) {title}", loc="left", fontsize=fig18.FS + 0.5,
                      color=vz.INK, pad=3)
         ax.apply_aspect()
         pos = ax.get_position()
-        cax = fig.add_axes([pos.x0 + 0.15 * pos.width, pos.y0 - 0.48 / height,
-                            0.7 * pos.width, 0.07 / height])
+        cax = fig.add_axes([pos.x0 + 0.08 * pos.width, pos.y0 - 0.48 / height,
+                            0.84 * pos.width, 0.07 / height])
         cb = fig.colorbar(im, cax=cax, orientation="horizontal", extend="both",
                           ticks=np.linspace(-vmax, vmax, 5))
         cb.ax.tick_params(labelsize=fs - 1)
         cb.set_label(label, fontsize=fs, color=vz.INK_SOFT, labelpad=1)
 
-    head = f"ERA5 precipitation and 2–10 day surface heat flux, longitude–time, {year}"
+    head = f"ERA5 precipitation and surface heat flux, daily anomalies, longitude–time, {year}"
     fig.text(0.012, (caption_in - 0.04) / height, head, ha="left", va="top",
              fontsize=fig18.FS, fontweight="bold", color=vz.INK)
     fig.text(0.012, (caption_in - fig22.CAPTION_HEAD_IN) / height, text, ha="left",
@@ -237,14 +239,13 @@ def figure_overlay(data, hw_days, year, period):
     print(f"wrote {out}")
 
 
-def main(year=2026, period=("0615", "0720"), overlay=False):
+def main(year=2026, period=("0612", "0720"), overlay=False):
     t0, t1 = (pd.Timestamp(f"{year}-{p[:2]}-{p[2:]}") for p in period)
     hw_days = fig36.heatwave_days(hw.BOX_FRACTION, [year])
     hw_days = hw_days[(hw_days >= t0) & (hw_days <= t1)]
     data = {}
-    for var, kind, *_ in PANELS:
-        anom, band = columns(var, year, t0, t1)
-        data[(var, kind)] = anom if kind == "anom" else band
+    for var in dict.fromkeys(v for v, *_ in PANELS):          # each file read once
+        data[(var, "anom")], data[(var, "band")] = columns(var, year, t0, t1)
     (figure_overlay if overlay else figure)(data, hw_days, year, (t0, t1))
 
 
@@ -252,4 +253,4 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     yrs = [int(a) for a in args if a.isdigit() and len(a) == 4]
     per = [a.split("-") for a in args if len(a) == 9 and a[4] == "-"]
-    main(yrs[0] if yrs else 2026, tuple(per[0]) if per else ("0615", "0720"), "overlay" in args)
+    main(yrs[0] if yrs else 2026, tuple(per[0]) if per else ("0612", "0720"), "overlay" in args)

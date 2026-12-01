@@ -62,6 +62,9 @@ HW_PALE = "#eab3a6"
 #: precipitation box of the bottom strip: the subtropical/mid-latitude North Atlantic
 #: under the trough upstream of the European high
 PR_BOX = dict(label="North Atlantic", detail="30–50°N, 40–10°W", lon=(-40.0, -10.0), lat=(30.0, 50.0))
+#: heat flux box (figs 42, 44): the latitudes of PR_BOX, shifted 10 deg west to 50-20W, over the
+#: extra ocean heat loss of the heatwave-day composite (fig 42 b), centred near 45N, 30W
+HF_BOX = dict(label="heat flux box", detail="30–50°N, 50–20°W", lon=(-50.0, -20.0), lat=(30.0, 50.0))
 
 #: (key, strip label, unit, fill colour of positive / negative values)
 BOX_INDICES = [
