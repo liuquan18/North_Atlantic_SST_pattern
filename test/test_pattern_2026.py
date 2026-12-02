@@ -186,3 +186,96 @@ def test_red_sea_is_excluded_but_the_mediterranean_is_not(ones):
     ex = p2.excluded_mask(ones)
     assert bool(ex.sel(lat=22.125, lon=38.125))
     assert not bool(ex.sel(lat=34.125, lon=25.125))
+
+
+def test_regression_map_matches_linregress_pooled_with_gaps():
+    from scipy import stats
+    rng = np.random.default_rng(3)
+    member, year, pts = 4, 30, 5
+    x = xr.DataArray(rng.normal(size=(member, year)), dims=("member", "year"))
+    y = xr.DataArray(rng.normal(size=(member, year, pts)), dims=("member", "year", "pt"))
+    y = y + 0.7 * x
+    y[1, 3, 0] = np.nan
+    x[2, 5] = np.nan
+    out = p2.regression_map(y, x, ("member", "year"))
+    for k in range(pts):
+        xs, ys = x.values.ravel(), y.values[..., k].ravel()
+        ok = np.isfinite(xs) & np.isfinite(ys)
+        ref = stats.linregress(xs[ok], ys[ok])
+        assert float(out.slope[k]) == pytest.approx(ref.slope)
+        assert float(out.r[k]) == pytest.approx(ref.rvalue)
+        assert float(out.p[k]) == pytest.approx(ref.pvalue, rel=1e-6, abs=1e-300)
+        assert int(out.n[k]) == ok.sum()
+
+
+def test_regression_map_is_nan_where_too_few_samples():
+    x = xr.DataArray(np.arange(5.0), dims="year")
+    y = xr.DataArray(np.array([[1.0, np.nan, np.nan, np.nan, 2.0], np.arange(5.0) * 2]),
+                     dims=("pt", "year"))
+    out = p2.regression_map(y, x)
+    assert np.isnan(float(out.slope[0]))
+    assert float(out.slope[1]) == pytest.approx(2.0)
+
+
+def test_lagged_sums_match_corrcoef_within_records():
+    rng = np.random.default_rng(5)
+    lags = range(-5, 6)
+    years = [rng.normal(size=(2, 60)) for _ in range(4)]
+    base = np.zeros(60, bool)
+    base[10:50] = True
+    total = sum(p2.lagged_sums(s, p, base, lags) for s, p in years)
+    r = p2.corr_from_sums(total)
+    for k, lag in enumerate(lags):
+        a = np.concatenate([s[10:50] for s, _ in years])
+        b = np.concatenate([p[10 + lag:50 + lag] for _, p in years])
+        assert r[k] == pytest.approx(np.corrcoef(a, b)[0, 1])
+    # a series with itself: r = 1 at lag 0
+    s = years[0][0]
+    assert p2.corr_from_sums(p2.lagged_sums(s, s, base, [0]))[0] == pytest.approx(1.0)
+
+
+def test_lagged_sums_points_match_one_by_one():
+    """(time, points) input gives, point by point, the sums of the 1-D call,
+    with NaNs skipped per point (a land cell's gaps do not drop the others)."""
+    rng = np.random.default_rng(3)
+    s, p = rng.normal(size=(60, 4)), rng.normal(size=(60, 4))
+    s[5:9, 1] = np.nan
+    p[20, 2] = np.nan
+    base = np.zeros(60, bool)
+    base[10:50] = True
+    lags = [-3, 0, 2]
+    both = p2.lagged_sums(s, p, base, lags)
+    assert both.shape == (3, 4, 6)
+    for i in range(4):
+        np.testing.assert_allclose(both[:, i], p2.lagged_sums(s[:, i], p[:, i], base, lags),
+                                   err_msg="exact: the same pairs summed in the same order")
+
+
+def test_lagged_sums_peak_when_p_leads_an_integrating_s():
+    # s integrates p (s_t = 0.8 s_{t-1} + p_{t-1}): p leads, so r peaks at lag -1
+    rng = np.random.default_rng(7)
+    p = rng.normal(size=5000)
+    s = np.zeros_like(p)
+    for t in range(1, len(p)):
+        s[t] = 0.8 * s[t - 1] + p[t - 1]
+    lags = list(range(-10, 11))
+    r = p2.corr_from_sums(p2.lagged_sums(s, p, np.ones(len(p), bool), lags))
+    assert lags[int(np.argmax(r))] == -1
+    assert abs(r[lags.index(5)]) < 0.05
+
+
+def test_pattern_projection_recovers_amplitude_and_ignores_orthogonal(noise):
+    """field = a P + Q with Q orthogonal to P (weighted) must project to a, per time step."""
+    w = np.cos(np.deg2rad(noise.lat)) * xr.ones_like(noise.lon)
+    rng = np.random.RandomState(1)
+    q = xr.DataArray(rng.randn(*noise.shape), coords=noise.coords)
+    q = q - (w * q * noise).sum() / (w * noise ** 2).sum() * noise
+    amp = xr.DataArray([-0.5, 0.0, 2.0], dims="time")
+    a = p2.pattern_projection(amp * noise + q, noise)
+    assert np.allclose(a.values, amp.values)
+
+
+def test_pattern_projection_skips_missing_points(noise):
+    """Points missing in the field drop out of numerator and denominator alike."""
+    field = (3 * noise).where(noise.lat > 40)
+    assert float(p2.pattern_projection(field, noise)) == pytest.approx(3.0)

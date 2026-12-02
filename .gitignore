@@ -220,4 +220,11 @@ logs/*
 *.pdf
 *.out
 
+# Agent context files — local only, never on GitHub.
+# `AGENTS.md` has no leading slash, so this also covers scripts/AGENTS.md,
+# scripts/pre_process/AGENTS.md, src/AGENTS.md, test/AGENTS.md, ...
+AGENTS.md
+AGENTS.local.md
 CLAUDE.md
+CLAUDE.local.md
+CLAUDE.md.bak-*

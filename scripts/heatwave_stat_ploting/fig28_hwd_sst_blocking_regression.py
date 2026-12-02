@@ -49,7 +49,8 @@ the box difference, in step; the detrended version keeps only the year-to-year
 co-variability.
 
 fig28_..._bars / _bars_detrended: the slopes and r of the three pairs per
-dataset, and of MED - NAL on the SLP box difference EUR - NAL, over the two
+dataset, the second reversed (the blocking index on MED - NAL, as fig 31
+regresses on MED - NAL), and of MED - NAL on the SLP box difference EUR - NAL, over the two
 boxes of the Z300 one (p2.Z300_BOXES; BAR_PAIR), as is and detrended, one figure each on the same axes; MPI-GE's whisker is the 5th-95th percentile of the
 same statistic fitted to each member alone over PERIOD (37 seasons, the
 length of the observed record), i.e. how far one realisation of that length
@@ -178,8 +179,15 @@ BAR_PAIR = ("slpd", "bd", "°C per hPa", f"{p2.DIPOLE_LABEL} on {fig22.Z300_LABE
 
 
 def bar_pairs(var):
-    """The regressions of the bar figures: those of the scatter figures and BAR_PAIR."""
-    return pairs(var) + [BAR_PAIR]
+    """
+    The regressions of the bar figures: those of the scatter figures, the
+    second one reversed (the blocking index on MED - NAL, as fig 31 regresses
+    precipitation and Z300 on MED - NAL), and BAR_PAIR.
+    """
+    c = CIRC[var]
+    prs = pairs(var)
+    prs[1] = ("bd", "blk", f"{c['unit']} per °C", f"{c['name']} on {p2.DIPOLE_LABEL}")
+    return prs + [BAR_PAIR]
 
 
 def names(var):
@@ -217,10 +225,10 @@ def season_table(var):
     return pd.concat(rows, ignore_index=True)
 
 
-def detrend(t):
-    """All the quantities with their forced part removed (as fig 8's detrend)."""
+def detrend(t, cols=("hwd", "bd", "blk", "slpd")):
+    """The quantities `cols` with their forced part removed (as fig 8's detrend)."""
     t = t.copy()
-    cols = ["hwd", "bd", "blk", "slpd"]
+    cols = list(cols)
     for key, g in t.groupby("dataset"):
         if g.member.nunique() >= p2.ENSEMBLE_MEAN_MIN_MEMBERS:
             t.loc[g.index, cols] = g[cols] - g.groupby("year")[cols].transform("mean")
@@ -422,10 +430,13 @@ def bars(res, spread, var, version, lims, out):
     labels = list(dict.fromkeys(res.label))
     detrended = version == "detrended"
 
+    name, dl = CIRC[var]["name"], p2.DIPOLE_LABEL
     caption = (
-        "Slope (top, in the units of y per unit of x) and Pearson r (bottom) of the three "
-        f"regressions of Fig. 28{' (detrended)' if detrended else ''} and of {p2.DIPOLE_LABEL} on "
-        f"{fig22.Z300_LABEL} SLP per dataset"
+        "Slope (top, in the units of y per unit of x) and Pearson r (bottom) per dataset of "
+        f"heatwave days on {name}, {name} on {dl} (the middle regression of Fig. 28"
+        f"{' (detrended)' if detrended else ''} reversed, as Fig. 31 regresses precipitation and "
+        f"Z300 on {dl}; r is the same either way), heatwave days on {dl}, and {dl} on "
+        f"{fig22.Z300_LABEL} SLP"
         + (", with the forced part of all the quantities removed (MPI-GE minus its ensemble "
            "mean year by year, every other record and ICON-EERIE member minus its own linear "
            "trend)" if detrended else ", as is (no trend removed)")

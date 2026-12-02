@@ -347,6 +347,30 @@ def pattern_corr(field: xr.DataArray, ref: xr.DataArray, *, centered: bool,
     return (num / den).where(den > 0)
 
 
+def pattern_projection(field: xr.DataArray, pattern: xr.DataArray,
+                       spatial_dims=("lat", "lon")) -> xr.DataArray:
+    """
+    Amplitude a of the area-weighted least-squares fit field ~ a * pattern:
+
+        a = sum w x P / sum w P^2,   w = cos(lat), over points valid in both
+
+    1 = the pattern at its own strength, 0 = nothing of it (or orthogonal), < 0 =
+    the opposite sign. Uncentred on purpose: remove the box mean from field and
+    pattern beforehand if the mean must not count. Unlike pattern_corr it keeps
+    the amplitude, so a weak day that looks like the pattern stays small; the
+    denominator is taken over the points valid in each field (a day missing
+    part of the domain is not penalised for it). Extra dimensions of `field`
+    (time, ...) are broadcast over.
+    """
+    spatial_dims = list(spatial_dims)
+    w = np.cos(np.deg2rad(field["lat"])) * xr.ones_like(field["lon"])
+    valid = field.notnull() & pattern.notnull()
+    wv = w.where(valid)
+    num = (wv * field * pattern).sum(spatial_dims)
+    den = (wv * pattern ** 2).sum(spatial_dims)
+    return (num / den).where(den > 0)
+
+
 #: Variants drawn in the figures. The analysis computes and stores both, but
 #: they give near-identical correlations here -- JJA 2026's basin-mean warmth is
 #: almost all the global signal (box +0.66 degC against a global ocean mean of
@@ -426,6 +450,14 @@ Z300_BOXES = {
                 lon=(-10.0, 20.0), lat=(35.0, 55.0)),
     "nal": DIPOLE_BOXES["nal"],
 }
+#: North Atlantic boxes of the heatwave-day and onset composites (figs 42, 44-48 and the model
+#: reduction, pre_process/model_hw_composite.py), the latitudes of NAL and EUR (35-55N):
+#: HF_BOX surface heat flux, over the extra ocean heat loss of the heatwave days (fig 42 b);
+#: PR_BOX precipitation, east of it up to 0 deg, under the trough upstream of the European
+#: high. Until 2026-12-01 both were 30-50N (HF 50-20W, PR 40-10W); figs 37-41 keep that
+#: old precipitation box as fig37.PR_BOX.
+PR_BOX = dict(label="North Atlantic", detail="35–55°N, 30°W–0°", lon=(-30.0, 0.0), lat=(35.0, 55.0))
+HF_BOX = dict(label="heat flux box", detail="35–55°N, 50–20°W", lon=(-50.0, -20.0), lat=(35.0, 55.0))
 
 
 def dipole_file() -> Path:
@@ -465,6 +497,73 @@ def area_mean(da: xr.DataArray, mask: xr.DataArray | None = None) -> xr.DataArra
     field = da.where(mask) if mask is not None else da
     w = (np.cos(np.deg2rad(field["lat"])) * xr.ones_like(field["lon"])).where(field.notnull())
     return (field * w).sum(("lat", "lon")) / w.sum(("lat", "lon"))
+
+
+def lagged_sums(s, p, base, lags) -> np.ndarray:
+    """
+    Pair sums of s(t) with p(t + lag) for each lag, over the base days t of one
+    record: (n, sum s, sum p, sum s^2, sum p^2, sum s p) per lag, shape (lags, 6),
+    or (lags, ..., 6) when `s` and `p` are (time, ...) arrays (one set of sums
+    per point, NaN pairs skipped point by point).
+
+    `s`, `p` share one gap-free daily axis (one season, axis 0); `base` is 1-D
+    over it. Pairs whose t + lag falls outside the record or that hold a NaN are
+    skipped. Sums of several records (years) add up to the pooled statistics,
+    so a year-bootstrap is a reweighting of the per-year sums (corr_from_sums).
+    lag > 0: p after s (s leads); lag < 0: p before s (p leads).
+    """
+    s, p = np.asarray(s, np.float64), np.asarray(p, np.float64)
+    if s.shape != p.shape:
+        raise ValueError(f"s {s.shape} and p {p.shape} differ")
+    idx = np.flatnonzero(base)
+    out = np.zeros((len(lags),) + s.shape[1:] + (6,))
+    for k, lag in enumerate(lags):
+        j = idx + lag
+        ok = (j >= 0) & (j < len(p))
+        a, b = s[idx[ok]], p[j[ok]]
+        f = np.isfinite(a) & np.isfinite(b)
+        a, b = np.where(f, a, 0.0), np.where(f, b, 0.0)
+        out[k] = np.stack([f.sum(0), a.sum(0), b.sum(0), (a * a).sum(0), (b * b).sum(0),
+                           (a * b).sum(0)], axis=-1)
+    return out
+
+
+def corr_from_sums(sums: np.ndarray) -> np.ndarray:
+    """Pearson r from pair sums (..., 6) of lagged_sums (summed over records)."""
+    n, sx, sy, sxx, syy, sxy = np.moveaxis(np.asarray(sums, np.float64), -1, 0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        cov = sxy - sx * sy / n
+        vx, vy = sxx - sx ** 2 / n, syy - sy ** 2 / n
+        return np.where((n > 2) & (vx > 0) & (vy > 0), cov / np.sqrt(vx * vy), np.nan)
+
+
+def regression_map(field: xr.DataArray, index: xr.DataArray,
+                   sample_dims: tuple[str, ...] = ("year",)) -> xr.Dataset:
+    """
+    Least-squares regression of `field` on `index` at every point, the samples
+    pooled over `sample_dims` (e.g. ("member", "year") for an ensemble).
+
+    Samples where either is missing are skipped point by point. Returns slope
+    (field units per index unit), Pearson r, two-sided p of r (t-test with
+    n - 2 degrees of freedom, samples treated as independent) and n.
+    """
+    from scipy import stats
+
+    x, y = xr.broadcast(index, field)
+    ok = x.notnull() & y.notnull()
+    x, y = x.where(ok), y.where(ok)
+    n = ok.sum(sample_dims)
+    xa = x - x.mean(sample_dims)
+    ya = y - y.mean(sample_dims)
+    sxy = (xa * ya).sum(sample_dims)
+    sxx = (xa ** 2).sum(sample_dims)
+    syy = (ya ** 2).sum(sample_dims)
+    valid = (n >= 3) & (sxx > 0) & (syy > 0)
+    slope = (sxy / sxx).where(valid)
+    r = (sxy / np.sqrt(sxx * syy)).where(valid).clip(-1, 1)
+    t = r * np.sqrt((n - 2) / (1 - r ** 2).clip(min=1e-12))
+    p = xr.apply_ufunc(lambda t, df: 2 * stats.t.sf(np.abs(t), df), t, (n - 2).clip(min=1))
+    return xr.Dataset({"slope": slope, "r": r, "p": p.where(valid), "n": n})
 
 
 # --------------------------------------------------------------------------

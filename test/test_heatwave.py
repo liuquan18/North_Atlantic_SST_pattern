@@ -87,3 +87,45 @@ def test_threshold_is_90th_percentile_of_15_day_pool():
     assert pool.shape[0] == 30 * 15
     assert np.allclose(thr[182], np.percentile(pool, 90, axis=0))
     assert np.isnan(thr[181]).all()
+
+
+def test_heatwave_days_sum_to_season_hwd():
+    """heatwave_days must flag exactly the events season_metrics counts:
+    data/heatwave_boxmean/ is built from one, data/heatwave/ from the other."""
+    t, doy = _year()
+    rng = np.random.default_rng(1)
+    a = rng.normal(size=(len(t), 50))
+    thr = np.full_like(a, 0.8)                 # ~20% exceedance: many 1-5 day runs
+    hw_days = hw.heatwave_days(a, thr, doy)
+    jja = (doy >= hw.JJA_DOY[0]) & (doy <= hw.JJA_DOY[1])
+    assert np.array_equal(hw_days[jja].sum(0), hw.season_metrics(a, thr, doy)["hwd"])
+    outside = (doy < hw.DETECT_DOY[0]) | (doy > hw.DETECT_DOY[1])
+    assert not hw_days[outside].any(), "April/October days are never heatwave days"
+
+
+def test_area_fraction_is_weighted_share():
+    flags = np.array([[True, False], [True, True], [False, False]])
+    w = np.array([3.0, 1.0])
+    assert np.allclose(hw.area_fraction(flags, w), [0.75, 1.0, 0.0])
+
+
+def test_onsets_first_day_of_run_no_carry_over_between_seasons():
+    """Onset = first day of a run >= fraction; a run touching 30 Sep of one season and
+    1 May of the next is two runs; May onsets are dropped (JJA only)."""
+    t = pd.DatetimeIndex(list(pd.date_range("2000-05-01", "2000-09-30")) +
+                         list(pd.date_range("2001-05-01", "2001-09-30")))
+    f = pd.Series(0.0, index=t)
+    f["2000-06-10":"2000-06-14"] = 0.3      # one run -> onset 10 Jun
+    f["2000-07-01"] = 0.2                   # exactly at the threshold counts
+    f["2000-09-29":"2000-09-30"] = 0.5      # September: dropped
+    f["2001-05-01":"2001-05-03"] = 0.5      # May: dropped
+    f["2001-08-31"] = 0.4
+    on = hw.onsets(f)
+    assert list(on.strftime("%Y-%m-%d")) == ["2000-06-10", "2000-07-01", "2001-08-31"]
+
+
+def test_onset_window_days_weights_each_onset_equally():
+    on = pd.DatetimeIndex(["2000-06-10", "2000-06-12"])
+    d = hw.onset_window_days(on, (-2, 2))
+    assert len(d) == 10, "5 days per onset, overlapping days listed twice"
+    assert (d == pd.Timestamp("2000-06-11")).sum() == 2
